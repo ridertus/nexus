@@ -5,6 +5,9 @@ import { type DateRange, inRange } from '../dates.js';
 
 export const live = (txs: Transaction[]) => txs.filter(t => !t.voided);
 
+/** Day-to-day spending: not a bill, not goal money, not buying a goal with savings. */
+export const isEverydayExpense = (t: Transaction) => t.type === 'expense' && !t.billId && !t.goalId && !t.goalPurchaseId;
+
 export function accountBalances(accounts: Account[], txs: Transaction[], asOf?: string): Map<ID, Satang> {
   const bal = new Map<ID, Satang>(accounts.map(a => [a.id, a.openingBalance]));
   for (const t of live(txs)) {

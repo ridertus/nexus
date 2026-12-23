@@ -1,8 +1,9 @@
 // Safe to Spend: how much can I still spend this cycle without touching bills, goals or tax money?
 import type { NexusData, DateStr, Bill } from '../types.js';
 import { type Satang, sum } from '../money.js';
-import { cycleFor, daysBetween, inRange, occurrencesIn, type DateRange } from '../dates.js';
+import { addDays, cycleFor, daysBetween, inRange, occurrencesIn, type DateRange } from '../dates.js';
 import { accountBalances, live } from './ledger.js';
+import { goalSaved } from './savings.js';
 
 export interface UpcomingBill { billId: string; name: string; amount: Satang; due: DateStr; paid: boolean }
 
@@ -40,7 +41,9 @@ export function calculateSafeToSpend(data: NexusData, asOf: DateStr): SafeToSpen
   const cycleTx = live(data.transactions).filter(t => inRange(t.date, cycle));
   const goals = sum(data.goals.filter(g => !g.archived).map(g => {
     const put = sum(cycleTx.filter(t => t.goalId === g.id).map(t => t.amount));
-    return Math.max(0, g.monthlyContribution - put);
+    // never set aside more than the goal still needs
+    const savedBefore = goalSaved(data, g, addDays(cycle.from, -1));
+    return Math.max(0, Math.min(g.monthlyContribution, g.target - savedBefore) - put);
   }));
 
   const tax = data.settings.monthlyTaxReserve;

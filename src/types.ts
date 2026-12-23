@@ -42,6 +42,8 @@ export interface Transaction {
   withheld?: Satang;
   goalId?: ID;                        // a transfer/expense that funds a goal
   billId?: ID;                        // marks this payment as paying a Bill
+  /** Buying a finished goal with savings. Real spending, but outside budgets and daily spending. Never set with goalId. */
+  goalPurchaseId?: ID;
   source: 'manual' | 'csv' | 'ai';
   voided: boolean;                    // never deleted — voided instead
   createdAt: string;                  // ISO timestamp
@@ -62,13 +64,27 @@ export interface Bill {
   startDate?: DateStr;
 }
 
+export type GoalOutcome = 'bought_from_savings' | 'bought_elsewhere' | 'kept' | 'dropped';
+
+export interface GoalClosed {
+  outcome: GoalOutcome;
+  date: DateStr;
+  amount: Satang;                     // actually paid; kept = amount kept; dropped = 0
+  held?: Satang;                      // kept only: money still set aside
+  purchaseTxId?: ID;                  // bought_from_savings only
+}
+
 export interface Goal {
   id: ID;
   name: string;
   target: Satang;
   monthlyContribution: Satang;
   targetDate?: DateStr;
+  /** Archived without `closed` = hidden in v3, not a finished goal. */
   archived: boolean;
+  /** Existing savings assigned to this goal without moving any money. */
+  earmarked?: Satang;
+  closed?: GoalClosed;
 }
 
 export interface Settings {
@@ -92,4 +108,6 @@ export interface NexusData {
   transactions: Transaction[];
   bills: Bill[];
   goals: Goal[];
+  /** Days confirmed as "spent nothing". */
+  quietDays?: DateStr[];
 }
