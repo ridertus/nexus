@@ -153,6 +153,53 @@ test('wrong amounts count as 0: no NaN or Infinity, and they never add money', (
   }
 });
 
+test('data that is already wrong stays editable, but cannot get worse', () => {
+  const s = open(flawed(0)), [g0, g1] = s.snapshot().goals as [any, any], bill = s.getBills()[0]!;
+  s.updateGoal(g0.id, { name: 'A' }); s.updateGoal(g0.id, { target: 0, targetDate: undefined });   // a form sends every field
+  s.updateGoal(g1.id, { name: 'B', monthlyContribution: -100 });
+  s.updateBill(bill.id, { name: 'C', amount: 0 });
+  s.updateCategory('cat_food', { name: 'D' });
+  s.updateSettings({ incomeMode: 'none' });
+  s.updateSettings({ taxAllowances: s.getSettings().taxAllowances.slice(0, 1) });
+  s.addTransaction({ type: 'expense', amount: B(10), accountId: 'acc_bank', categoryId: 'cat_food' });
+  const before = s.snapshot(), no = (run: () => unknown) => assert.throws(run);
+  no(() => s.updateGoal(g0.id, { target: -5 }));
+  no(() => s.updateGoal(g1.id, { target: 0 }));
+  no(() => s.updateBill(bill.id, { amount: -5 }));
+  no(() => s.updateSettings({ taxAllowances: [...s.getSettings().taxAllowances, { label: 'again', amount: -100 }] }));
+  assert.deepEqual(s.snapshot(), before);
+  // corrected once, it cannot go back
+  s.updateGoal(g0.id, { target: B(100) });
+  no(() => s.updateGoal(g0.id, { target: 0 }));
+});
+
+test('commands refuse values a backup could not hold, and change nothing', () => {
+  const s = demo(), before = s.snapshot(), goal = before.goals[0]!, bill = before.bills[0]!;
+  const no = (name: string, run: () => unknown) => { assert.throws(run, name); assert.deepEqual(s.snapshot(), before, name); };
+  const newGoal = { name: 'x', target: 100, monthlyContribution: 0 }, newBill = { name: 'x', amount: 100, categoryId: 'cat_home', accountId: 'acc_bank', cadence: 'monthly' as const, dueDay: 1, isSubscription: false };
+  for (const v of [-1, 10.5, NaN, Infinity, 1e19, null, '5'] as any[]) {
+    no(`addGoal saving ${v}`, () => s.addGoal({ ...newGoal, monthlyContribution: v }));
+    no(`updateGoal saving ${v}`, () => s.updateGoal(goal.id, { monthlyContribution: v }));
+    no(`updateCategory ${v}`, () => s.updateCategory('cat_food', { monthlyPlan: v }));
+    no(`addCategory ${v}`, () => s.addCategory({ name: 'x', kind: 'expense', monthlyPlan: v }));
+    no(`reserve ${v}`, () => s.updateSettings({ monthlyTaxReserve: v }));
+    no(`allowance ${v}`, () => s.updateSettings({ taxAllowances: [{ label: 'x', amount: v }] }));
+  }
+  for (const v of [0, -1, 10.5, NaN, 1e19, null, undefined] as any[]) {
+    no(`addGoal target ${v}`, () => s.addGoal({ ...newGoal, target: v }));
+    no(`updateGoal target ${v}`, () => s.updateGoal(goal.id, { target: v }));
+    no(`addBill ${v}`, () => s.addBill({ ...newBill, amount: v }));
+    no(`updateBill ${v}`, () => s.updateBill(bill.id, { amount: v }));
+  }
+  no('goal date', () => s.updateGoal(goal.id, { targetDate: '2026-02-31' }));
+  no('bill day', () => s.updateBill(bill.id, { dueDay: 32 }));
+  no('bill account', () => s.updateBill(bill.id, { accountId: 'gone' }));
+  no('bill category', () => s.updateBill(bill.id, { categoryId: 'cat_salary' }));
+  no('bill month', () => s.updateBill(bill.id, { cadence: 'yearly', dueMonth: undefined }));
+  no('account type', () => s.updateAccount('acc_bank', { kind: 'gold' as any }));
+  no('empty name', () => s.updateGoal(goal.id, { name: undefined }));
+});
+
 test('undoing a restore works even when the old data could not have been restored', () => {
   const d = demo().snapshot();
   (d.transactions[3] as any).amount = 'x';
@@ -160,6 +207,53 @@ test('undoing a restore works even when the old data could not have been restore
   assert.deepEqual(s.check().broken, []);
   undo();
   assert.deepEqual(s.snapshot(), d);
+});
+
+// ---------------- any commands, in any order ----------------
+test('whatever the commands did, the backup restores to the same data', () => {
+  let refused = 0, done = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    let x = seed * 7919;
+    const rnd = () => { x = (x + 0x6D2B79F5) | 0; let t = Math.imul(x ^ (x >>> 15), 1 | x); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
+    const s = seed % 3 ? make() : open(flawed(seed % 2 ? 0 : B(-500)));
+    const bad = [0, -1, B(-300), 10.5, NaN, Infinity, 1e19, null, undefined, '12', ''] as any[];
+    const money = (): any => rnd() < .2 ? pick(bad) : Math.floor(rnd() * B(3000)) + 1;
+    const id = (xs: { id: string }[]) => rnd() < .04 ? 'gone' : pick(xs)?.id ?? 'none';
+    const text = (): any => pick(['a', ' ข้าว "มัน" ไก่ ', '<b>x</b>', '\n\u2028', '\ud800', '', undefined, null]);
+    const date = (): any => pick(['2026-12-23', '2026-12-01', '2026-11-15', '2025-02-28', '2027-03-01', '2026-02-30', 'soon', '', undefined]);
+    const accs = () => s.getAccounts(true), cats = () => s.getCategories(true), txs = () => s.getTransactions({ includeVoided: true }), goals = () => s.snapshot().goals, bills = () => s.getBills();
+    const entry = (): any => { const type = pick(['income', 'expense', 'transfer', 'expense']); return { type, amount: money(), accountId: id(accs()), date: date(), note: text(), withheld: rnd() < .2 ? money() : undefined, ...(type === 'transfer' ? { toAccountId: id(accs()) } : { categoryId: id(cats().filter(c => c.kind === type)) }), ...(rnd() < .2 && goals().length ? { goalId: id(goals()) } : {}), ...(rnd() < .1 && bills().length ? { billId: id(bills()) } : {}) }; };
+    const goal = (): any => ({ name: text(), target: money(), monthlyContribution: pick([0, money()]), targetDate: date() });
+    const bill = (): any => ({ name: text(), amount: money(), categoryId: id(cats()), accountId: id(accs()), cadence: pick(['monthly', 'yearly', 'monthly', 'weekly']), dueDay: pick([1, 15, 31, 0, 32, 2.5]), dueMonth: pick([undefined, 1, 12, 13]), startDate: date(), isSubscription: rnd() < .5 });
+    const part = (o: any) => Object.fromEntries(Object.entries(o).filter(() => rnd() < .4));
+    const commands: (() => unknown)[] = [
+      () => s.addTransaction(entry()), () => s.addTransaction(entry()), () => s.addTransaction(entry()), () => s.updateTransaction(id(txs()), part(entry())),
+      () => s.voidTransaction(id(txs()), pick([undefined, 'x'])), () => s.unvoidTransaction(id(txs())),
+      () => s.addAccount({ name: text(), kind: pick(['bank', 'wallet', 'cash', 'gold']) as any, openingBalance: money(), spendable: pick([true, false, undefined]) as any }),
+      () => s.updateAccount(id(accs()), part({ name: text(), openingBalance: money(), spendable: rnd() < .5, archived: rnd() < .2 })),
+      () => s.addCategory({ name: text(), kind: pick(['income', 'expense']), monthlyPlan: money(), taxSection: pick([undefined, '40(1)', '40(8)', '40(9)']) as any }),
+      () => s.updateCategory(id(cats()), part({ name: text(), monthlyPlan: money(), taxSection: pick([undefined, '40(2)', '']), icon: text(), archived: rnd() < .2 }) as any),
+      () => s.setPlans({ [id(cats())]: money() }),
+      () => s.addBill(bill()), () => s.updateBill(id(bills()), part({ ...bill(), active: rnd() < .8 })), () => s.payBill(id(bills()), { date: date(), amount: money() }),
+      () => s.addGoal(goal(), pick([0, 0, money()])), () => s.updateGoal(id(goals()), part(goal())), () => s.removeGoal(id(goals())),
+      () => s.contributeToGoal(id(goals()), money(), 'acc_bank'), () => s.assignSavings(id(goals()), money()), () => s.unassignSavings(id(goals()), money()),
+      () => s.closeGoal(id(goals()), { outcome: pick(['bought_from_savings', 'bought_elsewhere', 'kept', 'dropped']), amount: money(), accountId: 'acc_savings', categoryId: 'cat_shopping' }), () => s.reopenGoal(id(goals())),
+      () => s.markQuietDay(date()), () => s.unmarkQuietDay(date()),
+      () => s.updateSettings(part({ cycleStartDay: pick([1, 25, 28, 31, 0]), monthlyTaxReserve: money(), incomeMode: pick(['regular', 'none', 'x']), section408DeductionRate: pick([.6, 0, 1, 2, NaN]), taxAllowances: [{ label: text(), amount: money() }] }) as any),
+    ];
+    const other = make();
+    for (let i = 0; i < 60; i++) {
+      try { pick(commands)(); done++; } catch { refused++; continue; }
+      const file = s.exportBackup();
+      other.replaceAll(JSON.parse(file));
+      assert.equal(JSON.stringify(other.snapshot()), JSON.stringify(s.snapshot()), `seed ${seed}, step ${i}`);
+      if (i % 10 === 0) readEverything(s);
+    }
+    readBackup(JSON.parse(s.exportBackup()));
+    readEverything(s);
+  }
+  assert.ok(done > 250 && refused > 100, `ran ${done}, refused ${refused}`);
 });
 
 test('account summary: all accounts, and shares of the money there is', () => {

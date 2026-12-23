@@ -3,7 +3,7 @@ import type { Account, Bill, Category, DateStr, Goal, GoalOutcome, ID, NexusData
 import { type Satang, assertSatang } from './money.js';
 import type { Store } from './store-types.js';
 import { readBackup } from './backup.js';
-import { checkData, countable } from './check.js';
+import { checkData, countable, describeProblem, newProblems } from './check.js';
 import { parseDate, todayBangkok, cycleFor, type DateRange } from './dates.js';
 import { accountBalances, live, summarizeAccounts } from './engines/ledger.js';
 import { calculateGoalPlan, suggestMonthly } from './engines/goal-plan.js';
@@ -92,9 +92,12 @@ export class NexusService {
   today() { return this.clock(); }
   onChange(fn: () => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 
-  private commit(mutate: (d: NexusData) => void) {
-    const next = structuredClone(this.data);
+  /** Every change goes through here. What a command leaves behind must pass the same check as a backup file, so a backup can always be restored. */
+  private commit(mutate: (d: NexusData) => void, trusted = false) {
+    const before = this.data, next = structuredClone(before);
     mutate(next);
+    const wrong = trusted ? undefined : newProblems(before, next)[0];
+    if (wrong) fail(describeProblem(wrong));
     this.store.save(next);          // only swap in-memory state once the write succeeded
     this._data = next;
     for (const fn of this.listeners) fn();
@@ -359,7 +362,9 @@ export class NexusService {
     return { ...bill };
   }
   updateBill(id: ID, patch: Partial<Omit<Bill, 'id'>>): Bill {
-    if (!this.data.bills.some(b => b.id === id)) fail(`Unknown bill ${id}`);
+    const old = this.data.bills.find(b => b.id === id) ?? fail(`Unknown bill ${id}`);
+    if (patch.accountId !== undefined && patch.accountId !== old.accountId) this.account(patch.accountId);
+    if (patch.categoryId !== undefined && patch.categoryId !== old.categoryId && this.data.categories.find(c => c.id === patch.categoryId)?.kind !== 'expense') fail('categoryId must be an expense category');
     let out!: Bill;
     this.commit(d => { const b = d.bills.find(x => x.id === id)!; Object.assign(b, patch, { id }); out = { ...b }; });
     return out;
@@ -547,7 +552,7 @@ export class NexusService {
       this.commit(x => {
         for (const k of Object.keys(x)) delete x[k as keyof NexusData];   // an older backup lacks optional fields like quietDays; ours must not stay behind
         Object.assign(x, d);
-      });
+      }, true);
       this.drafts.clear();
     };
     put(data);
