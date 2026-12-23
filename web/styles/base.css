@@ -98,6 +98,7 @@ a { color: inherit; }
 .li b { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .li small { display: block; font-size: 14px; color: var(--d); }
 .li strong { font-size: 22px; font-weight: 600; white-space: nowrap; }
+.li strong small, .l-en strong small { display: block; font-size: 13px; font-weight: 500; text-align: right; color: var(--d); }
 .li .day { width: 34px; font-size: 30px; line-height: 1; }
 .li .in { color: var(--ok); }
 .late { color: var(--w) !important; }

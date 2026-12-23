@@ -2,7 +2,7 @@
 import type { NexusData, DateStr } from '../types.js';
 import { type Satang, sum } from '../money.js';
 import { addDays, daysBetween } from '../dates.js';
-import { accountBalances, isEverydayExpense, live } from './ledger.js';
+import { accountBalances, isEverydayExpense, live, received } from './ledger.js';
 
 export interface RunwayResult {
   asOf: DateStr;
@@ -16,7 +16,7 @@ export interface RunwayResult {
   days: number | null;            // spendable ÷ burn (null = no spending yet)
   daysWithSavings: number | null;
   runOutDate: DateStr | null;
-  incomeInWindow: Satang;         // money received in the window (e.g. transfers from family)
+  incomeInWindow: Satang;         // money received in the window, after withholding tax (e.g. transfers from family)
   window: number;
 }
 
@@ -34,7 +34,7 @@ export function calculateRunway(data: NexusData, asOf: DateStr, window = 30): Ru
   const inWin = txs.filter(t => t.date >= start);
 
   const flexible = sum(inWin.filter(isEverydayExpense).map(t => t.amount));
-  const incomeInWindow = sum(inWin.filter(t => t.type === 'income').map(t => t.amount));
+  const incomeInWindow = sum(inWin.filter(t => t.type === 'income').map(received));
   const flexiblePerDay = daysObserved ? Math.round(flexible / daysObserved) : 0;
   const monthlyBills = sum(data.bills.filter(b => b.active).map(b => (b.cadence === 'yearly' ? b.amount / 12 : b.amount)));
   const billsPerDay = Math.round(monthlyBills / 30.4375);

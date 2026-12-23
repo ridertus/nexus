@@ -5,7 +5,7 @@ import { calculateToday } from './days.js';
 import { isEverydayExpense } from './ledger.js';
 import { calculateRunway } from './runway.js';
 
-export type PreviewInput = Pick<Transaction, 'date' | 'type' | 'amount' | 'accountId' | 'toAccountId' | 'categoryId'>;
+export type PreviewInput = Pick<Transaction, 'date' | 'type' | 'amount' | 'accountId' | 'toAccountId' | 'categoryId' | 'withheld'>;
 
 export type EntryPreview =
   | { kind: 'today'; left: Satang }                              // everyday spending today; negative = over
@@ -16,7 +16,7 @@ export type EntryPreview =
  *  `editId`: the entry being edited, which the new values replace. */
 export function previewEntry(data: NexusData, asOf: DateStr, input: PreviewInput, editId?: ID): EntryPreview {
   const old = data.transactions.find(t => t.id === editId);
-  const tx: Transaction = { id: 'preview', source: 'manual', voided: false, createdAt: '', ...old, ...input };
+  const tx: Transaction = { id: 'preview', source: 'manual', voided: false, createdAt: '', ...old, withheld: undefined, ...input };
   const after: NexusData = { ...data, transactions: [...data.transactions.filter(t => t !== old), tx] };
   if (data.settings.incomeMode === 'none') {
     const { days, lowData } = calculateRunway(after, asOf);

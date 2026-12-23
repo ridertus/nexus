@@ -419,6 +419,49 @@ test('entry preview says what the home page will show after saving', () => {
   assert.equal(same({ type: 'income', categoryId: 'cat_other_in' }).p.kind, 'runway');
 });
 
+test('withholding tax: the account gets the amount after tax, the tax page still sees the full amount', () => {
+  const svc = new NexusService(new MemoryStore(), () => TODAY);       // 11 days left
+  svc.updateAccount('acc_bank', { openingBalance: B(11_000) });
+  svc.addTransaction({ type: 'expense', amount: B(200), accountId: 'acc_bank', categoryId: 'cat_food', date: '2026-11-19' });
+  const before = numbers(svc);
+  const bank = () => svc.getAccounts().find(a => a.id === 'acc_bank')!.balance;
+  const job = { type: 'income' as const, amount: B(4_500), withheld: B(135), accountId: 'acc_bank', categoryId: 'cat_freelance', date: TODAY };
+  const check = (net: number, gross: number, withheld: number) => {
+    assert.equal(bank(), B(10_800 + net));
+    assert.equal(svc.getSafeToSpend().available, B(10_800 + net));
+    assert.equal(svc.getRunway().spendable, B(10_800 + net));
+    assert.equal(svc.getRunway().incomeInWindow, B(net));
+    assert.equal(svc.getCashFlow(1)[0]!.income, B(net));
+    const s = summarize(svc.getTransactions());
+    assert.deepEqual([s.income, s.net], [B(net), B(net - 200)]);
+    const { actual } = svc.getTax(2026);
+    assert.deepEqual([actual.totalGross, actual.withheld], [B(gross), B(withheld)]);
+  };
+  const p = svc.previewEntry(job);
+  const t = svc.addTransaction(job);
+  check(4_365, 4_500, 135);
+  assert.deepEqual(p, { kind: 'per_day', perDay: svc.getToday().allowance });
+
+  const edit = { ...job, amount: B(5_000), withheld: B(150) };
+  const p2 = svc.previewEntry(edit, t.id);
+  svc.updateTransaction(t.id, edit);
+  check(4_850, 5_000, 150);
+  assert.deepEqual(p2, { kind: 'per_day', perDay: svc.getToday().allowance });
+
+  const { withheld: _, ...noTax } = job;
+  const p3 = svc.previewEntry(noTax, t.id);                            // the old tax must not linger in the preview
+  svc.updateTransaction(t.id, { ...noTax, withheld: null } as object);
+  check(4_500, 4_500, 0);
+  assert.deepEqual(p3, { kind: 'per_day', perDay: svc.getToday().allowance });
+
+  svc.updateTransaction(t.id, { withheld: B(135) });
+  check(4_365, 4_500, 135);
+  svc.voidTransaction(t.id);
+  assert.deepEqual(numbers(svc), before);
+  svc.unvoidTransaction(t.id);
+  check(4_365, 4_500, 135);
+});
+
 test('entry preview without any spending has no runway, and a bill paid today is not everyday spending', () => {
   const svc = new NexusService(new MemoryStore(), () => TODAY);
   const income = { type: 'income' as const, amount: B(500), accountId: 'acc_bank', categoryId: 'cat_other_in', date: TODAY };

@@ -1,6 +1,7 @@
 // The entry page: log or edit one transaction. The number pad with the save button never scrolls away.
 import type { Category, Transaction } from '../../src/types.js';
 import { addDays } from '../../src/dates.js';
+import { received } from '../../src/engines/ledger.js';
 import { parseBaht } from '../../src/money.js';
 import { accIcon, catIcon } from '../icons.js';
 import { bindKeypad, evalExpr, fmtExpr, keypadHtml } from '../keypad.js';
@@ -60,7 +61,7 @@ export function openQuickAdd(init: Partial<Entry> = {}) {
   const el = U.openSheet({
     label: init.editId ? 'แก้ไขรายการ' : 'จดรายการ', cls: 'entry',
     head: `<div class="e-type" role="group" aria-label="ประเภทรายการ">${(['expense', 'income', 'transfer'] as const).map(t => `<button data-e-type="${t}">${{ expense: 'จ่าย', income: 'รับ', transfer: 'โอน' }[t]}</button>`).join('')}</div>`,
-    body: '<div class="e-top"><div id="e-amt" aria-live="polite"></div><p id="e-pre" aria-live="polite"></p></div><div id="e-mid"></div>',
+    body: '<div class="e-top"><p id="e-cap" hidden>ยอดเต็มก่อนหักภาษี</p><div id="e-amt" aria-live="polite"></div><p id="e-pre" aria-live="polite"></p></div><div id="e-mid"></div>',
     keypad: keypadHtml('บันทึก'),
     onClose: () => { e = null; window.visualViewport?.removeEventListener('resize', fit); },
   });
@@ -132,7 +133,7 @@ function withheld(): number | null {
 }
 
 function outcome(amount: number): string {
-  const p = svc.previewEntry({ date: e!.date, type: e!.type, amount, accountId: e!.accountId, toAccountId: e!.toAccountId, categoryId: e!.categoryId }, e!.editId);
+  const p = svc.previewEntry({ date: e!.date, type: e!.type, amount, accountId: e!.accountId, toAccountId: e!.toAccountId, categoryId: e!.categoryId, withheld: withheld() || undefined }, e!.editId);
   if (p.kind === 'runway') return p.days === null ? 'จดรายจ่ายก่อน แล้วจะบอกได้ว่าเงินพอใช้กี่วัน' : `เงินจะพอใช้อีก${p.lowData ? 'ประมาณ' : ''} ${p.days > 999 ? '999+' : p.days} วัน`;
   if (p.kind === 'per_day') return `จะใช้ได้วันละ ${num(p.perDay)} บาท`;
   return p.left < 0 ? `<span class="late">วันนี้จะเกินไป ${wholeUp(-p.left)} บาท</span>` : `วันนี้จะเหลือ ${whole(p.left)} บาท`;
@@ -140,11 +141,12 @@ function outcome(amount: number): string {
 
 function drawTop() {
   const el = U.sheetEl(); if (!el || !e) return;
-  const amount = evalExpr(e.expr), wrong = problem(amount), shown = fmtExpr(e.expr) || '0';
+  const amount = evalExpr(e.expr), wrong = problem(amount), tax = withheld(), shown = fmtExpr(e.expr) || '0';
   $('#e-amt', el)!.innerHTML = `<span class="${amount ? '' : 'z'}" style="--n:${figureEm(shown).toFixed(2)}">${esc(shown)}</span>`;
+  $('#e-cap', el)!.hidden = tax === 0;
   $('#e-pre', el)!.innerHTML = wrong === '' ? `<span class="e-dim">${$('[data-e-combo]', el) ? 'แตะรายการที่ใช้บ่อย หรือพิมพ์ยอด' : 'พิมพ์ยอดเงิน'}</span>`
     : wrong ? `<span class="late">${wrong}</span>`
-    : (e.expr.includes('+') ? `รวม ${num(amount!)} · ` : '') + outcome(amount!);
+    : (e.expr.includes('+') ? `รวม ${num(amount!)} · ` : '') + (tax ? `<b>เข้าบัญชีจริง ${num(received({ amount: amount!, withheld: tax }))} บาท</b><br>` : '') + outcome(amount!);
   const btn = $('[data-k="ok"]', el) as HTMLButtonElement;
   btn.disabled = wrong !== null;
   btn.textContent = wrong === null ? `บันทึก ${num(amount!)}` : 'บันทึก';
@@ -195,7 +197,7 @@ function save() {
   if (x.editId) return U.toast('แก้ไขแล้ว');
   const c = t.categoryId ? svc.getCategories(true).find(y => y.id === t.categoryId) : undefined;
   const sign = t.type === 'expense' ? '−' : t.type === 'income' ? '+' : '';
-  U.toast(`บันทึก ${sign}${baht(t.amount)}${c ? ' · ' + c.name : ''}`, { undo: () => { if (tryDo(() => svc.voidTransaction(t.id, 'undo'))) { env.render(); U.toast('เลิกทำแล้ว'); } } });
+  U.toast(`บันทึก ${sign}${baht(t.type === 'income' ? received(t) : t.amount)}${c ? ' · ' + c.name : ''}`, { undo: () => { if (tryDo(() => svc.voidTransaction(t.id, 'undo'))) { env.render(); U.toast('เลิกทำแล้ว'); } } });
 }
 
 function voidTx(id: string) {
@@ -208,7 +210,7 @@ export function openEditTx(id: string) {
   const t = svc.getTransactions({ includeVoided: true }).find(x => x.id === id);
   if (!t) return;
   if (t.voided) {
-    return U.confirmSheet({ title: 'รายการที่ยกเลิกแล้ว', body: `${esc(t.note ?? '')} ${baht(t.amount)} นำกลับมาใช้ไหม`, ok: 'นำกลับมา', onOk: () => { if (tryDo(() => svc.unvoidTransaction(id))) { env.render(); U.toast('นำกลับมาแล้ว'); } } });
+    return U.confirmSheet({ title: 'รายการที่ยกเลิกแล้ว', body: `${esc(t.note ?? '')} ${baht(t.type === 'income' ? received(t) : t.amount)} นำกลับมาใช้ไหม`, ok: 'นำกลับมา', onOk: () => { if (tryDo(() => svc.unvoidTransaction(id))) { env.render(); U.toast('นำกลับมาแล้ว'); } } });
   }
   openQuickAdd({
     type: t.type, expr: String(t.amount / 100), categoryId: t.categoryId, accountId: t.accountId, toAccountId: t.toAccountId,

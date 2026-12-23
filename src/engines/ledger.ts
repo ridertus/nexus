@@ -5,6 +5,9 @@ import { type DateRange, inRange } from '../dates.js';
 
 export const live = (txs: Transaction[]) => txs.filter(t => !t.voided);
 
+/** What really reached the account: `amount` is before withholding tax, so take the tax off. Only the tax engine uses the full amount. */
+export const received = (t: Pick<Transaction, 'amount' | 'withheld'>): Satang => t.amount - (t.withheld ?? 0);
+
 /** Day-to-day spending: not a bill, not goal money, not buying a goal with savings. */
 export const isEverydayExpense = (t: Transaction) => t.type === 'expense' && !t.billId && !t.goalId && !t.goalPurchaseId;
 
@@ -13,7 +16,7 @@ export function accountBalances(accounts: Account[], txs: Transaction[], asOf?: 
   for (const t of live(txs)) {
     if (asOf && t.date > asOf) continue;
     const add = (id: ID, v: Satang) => bal.set(id, (bal.get(id) ?? 0) + v);
-    if (t.type === 'income') add(t.accountId, t.amount);
+    if (t.type === 'income') add(t.accountId, received(t));
     else if (t.type === 'expense') add(t.accountId, -t.amount);
     else { add(t.accountId, -t.amount); if (t.toAccountId) add(t.toAccountId, t.amount); }
   }
@@ -22,7 +25,7 @@ export function accountBalances(accounts: Account[], txs: Transaction[], asOf?: 
 
 export interface CategoryTotal { categoryId: ID; amount: Satang }
 export interface LedgerSummary {
-  income: Satang;
+  income: Satang;                  // what reached the accounts, after withholding tax
   expense: Satang;                 // everything paid, same as cash flow
   net: Satang;
   spent: Satang;                   // expense without goals bought with savings; the sum of byCategory
@@ -33,7 +36,7 @@ export function summarize(txs: Transaction[]): LedgerSummary {
   let income = 0, expense = 0, spent = 0;
   const by = new Map<ID, Satang>();
   for (const t of live(txs)) {
-    if (t.type === 'income') income += t.amount;
+    if (t.type === 'income') income += received(t);
     if (t.type !== 'expense') continue;
     expense += t.amount;
     if (t.goalPurchaseId) continue;
@@ -57,7 +60,7 @@ export function totals(txs: Transaction[], r: DateRange): { income: Satang; expe
   let income = 0, expense = 0;
   for (const t of live(txs)) {
     if (!inRange(t.date, r)) continue;
-    if (t.type === 'income') income += t.amount;
+    if (t.type === 'income') income += received(t);
     else if (t.type === 'expense') expense += t.amount;
   }
   return { income, expense };

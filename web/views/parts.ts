@@ -2,6 +2,7 @@
 import type { Category, Transaction } from '../../src/types.js';
 import { catIcon } from '../icons.js';
 import { maps, svc } from '../core.js';
+import { received } from '../../src/engines/ledger.js';
 import * as U from '../ui.js';
 
 /** Plain figure with a real minus sign; decimals only when there are any. */
@@ -25,6 +26,10 @@ export const dayName = (d: string) => {
   const h = U.dHeader(d, svc.today());
   return h === 'วันนี้' || h === 'เมื่อวาน' ? `${h} ${U.dShort(d)}` : h;
 };
+
+/** Amount of an entry in a list. Income shows what reached the account, with the full amount under it if tax was withheld. */
+export const txAmount = (t: Transaction, cls: string) => t.type === 'income'
+  ? `<strong class="${cls}">+${num(received(t))}${t.withheld ? `<small>ก่อนหัก ${num(t.amount)}</small>` : ''}</strong>` : `<strong>${num(t.amount)}</strong>`;
 
 /** Name, detail and icon of an entry. Not escaped. */
 export function txText(t: Transaction, m: ReturnType<typeof maps>) {

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { NexusService } from './service.js';
 import { JsonFileStore } from './store.js';
 import { formatBaht as f, parseBaht } from './money.js';
+import { received } from './engines/ledger.js';
 
 const dir = process.env.NEXUS_DIR || path.join(os.homedir(), '.nexus');
 const store = new JsonFileStore(dir);
@@ -67,16 +68,16 @@ function list(n = 20) {
   const acc = new Map(accounts().map(a => [a.id, a.name]));
   const cat = new Map(svc.getCategories(true).map(c => [c.id, c.name]));
   for (const t of svc.getTransactions({ limit: n })) {
-    const amt = t.type === 'income' ? f(t.amount, { sign: true }) : t.type === 'expense' ? f(-t.amount) : f(t.amount);
+    const amt = t.type === 'income' ? f(received(t), { sign: true }) : t.type === 'expense' ? f(-t.amount) : f(t.amount);
     const what = t.type === 'transfer' ? `${acc.get(t.accountId)} → ${acc.get(t.toAccountId!)}` : `${cat.get(t.categoryId!)} · ${acc.get(t.accountId)}`;
-    console.log(`${t.date}  ${pad(amt, 12)} ${pad(what, 30)} ${t.note ?? ''}  [${t.id}]`);
+    console.log(`${t.date}  ${pad(amt, 12)} ${pad(what, 30)} ${t.note ?? ''}${t.withheld ? `  (${f(t.amount)} before tax withheld)` : ''}  [${t.id}]`);
   }
 }
 
 const HELP = `NEXUS (data: ${dir})
   nexus                                   dashboard
   nexus spend <฿> <category> [note]       expense   --acc <account> --date YYYY-MM-DD
-  nexus earn <฿> <category> [note]        income    --withheld <฿>
+  nexus earn <฿> <category> [note]        income    --withheld <฿>  (<฿> is before the tax withheld)
   nexus move <฿> <from> <to> [note]       transfer between accounts
   nexus list [n]          nexus void <id> [reason]
   nexus setbal <account> <฿>              make the current balance match reality
@@ -99,7 +100,7 @@ try {
         type, amount: parseBaht(amt ?? ''), categoryId: pick(cats(type), c, 'category').id, accountId: defaultAcc(),
         note: note.join(' ') || undefined, date: flags.date, withheld: flags.withheld ? parseBaht(flags.withheld) : undefined,
       });
-      console.log(`✓ ${type} ${f(t.amount)} saved [${t.id}]`);
+      console.log(`✓ ${type} ${f(t.amount)} saved [${t.id}]${t.withheld ? `, ${f(received(t))} reaches the account` : ''}`);
       console.log(`  safe to spend now: ${f(svc.getSafeToSpend().safeToSpend)}`);
       break;
     }

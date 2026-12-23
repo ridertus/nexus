@@ -23,6 +23,7 @@
 #e-amt { line-height: 1; font-weight: 700; white-space: nowrap; }
 #e-amt span { font-size: min(84px, calc(100cqw / var(--n))); }
 #e-amt .z { color: #6c6d67; }
+#e-cap { font-size: 14px; font-weight: 600; color: var(--d); }
 #e-pre { min-height: 24px; font-weight: 600; }
 .e-dim, .e-lab { color: var(--d); }
 

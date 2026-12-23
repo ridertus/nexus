@@ -1,12 +1,12 @@
 // Ledger: where the money of a cycle went, by category and by day. Tap an entry to edit it.
 import type { Transaction } from '../../src/types.js';
 import { dayScale, type DaySummary } from '../../src/engines/days.js';
-import { groupCategories, summarize, type CategoryGroup } from '../../src/engines/ledger.js';
+import { groupCategories, received, summarize, type CategoryGroup } from '../../src/engines/ledger.js';
 import { parseDate } from '../../src/dates.js';
 import { catIcon } from '../icons.js';
 import { cycleAt, cycleLabel, maps, prevDay, svc } from '../core.js';
 import * as U from '../ui.js';
-import { catColor, dayName, figure, figureEm, icon, INCOME_COLOR, num, PLAIN_COLOR, txText } from './parts.js';
+import { catColor, dayName, figure, figureEm, icon, INCOME_COLOR, num, PLAIN_COLOR, txAmount, txText } from './parts.js';
 
 const { $, esc } = U;
 type Maps = ReturnType<typeof maps>;
@@ -118,15 +118,15 @@ const none = () => `<p class="mute">${st.q || st.pick !== 'all' ? 'ไม่พ�
 function entry(t: Transaction, m: Maps) {
   const x = txText(t, m);
   return `<button class="l-en${t.voided ? ' void' : ''}" data-tx="${t.id}">${tile(t, m)}<span class="tx"><b>${esc(x.name)}</b><small>${esc(x.sub)}${t.voided ? ' · ยกเลิกแล้ว' : ''}</small></span>
-    <strong class="${t.type === 'income' ? 'good' : ''}">${t.type === 'income' ? '+' : ''}${num(t.amount)}</strong></button>`;
+    ${txAmount(t, 'good')}</button>`;
 }
 
-const TOP = 12;
+const TOP = 12, value = (t: Transaction) => t.type === 'income' ? received(t) : t.amount;
 function byAmount(list: Transaction[], m: Maps) {
-  const out = list.filter(t => !t.voided && t.type === (st.pick === 'in' ? 'income' : 'expense')).sort((a, b) => b.amount - a.amount).slice(0, TOP);
+  const out = list.filter(t => !t.voided && t.type === (st.pick === 'in' ? 'income' : 'expense')).sort((a, b) => value(b) - value(a)).slice(0, TOP);
   if (!out.length) return none();
-  return `<p class="l-key">${out.length} รายการที่ยอดสูงสุด</p>` + out.map(t => `<button class="l-rk" data-tx="${t.id}">${tile(t, m)}<span class="tx"><b>${esc(txText(t, m).name)}</b><small>${esc(dayName(t.date))}</small></span>
-    <strong>${num(t.amount)}</strong><span class="l-bar" aria-hidden="true"><i style="--k:${colorOf(t, m)};left:0;width:${(t.amount / out[0]!.amount * 100).toFixed(2)}%"></i></span></button>`).join('');
+  return `<p class="l-key">${out.length} รายการที่ยอดสูงสุด</p>` + out.map(t => `<button class="l-rk" data-tx="${t.id}">${tile(t, m)}<span class="tx"><b>${esc(txText(t, m).name)}</b><small>${esc(dayName(t.date))}${t.withheld ? ` · ก่อนหัก ${num(t.amount)}` : ''}</small></span>
+    <strong>${num(value(t))}</strong><span class="l-bar" aria-hidden="true"><i style="--k:${colorOf(t, m)};left:0;width:${(value(t) / Math.max(1, value(out[0]!)) * 100).toFixed(2)}%"></i></span></button>`).join('');
 }
 
 function byDay(list: Transaction[], days: DaySummary[], m: Maps) {

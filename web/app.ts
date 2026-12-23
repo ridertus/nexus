@@ -1,4 +1,5 @@
 // NEXUS PWA — all views. Engine = ../src (same code + tests as the CLI).
+import { received } from '../src/engines/ledger.js';
 import type { Category, Account, Bill, Goal } from '../src/types.js';
 import { parseBaht } from '../src/money.js';
 import { defaultData } from '../src/seed.js';
@@ -194,7 +195,7 @@ function viewPlan(sub = 'budget'): [string, string] {
     const elapsed = (daysBetween(s.cycle.from, today) + 1) / daysBetween(s.cycle.from, s.cycle.to);
     const planned = bud.lines.reduce((a, l) => a + l.plan, 0), spent = bud.lines.reduce((a, l) => a + l.spent, 0);
     const unplanned = svc.getCategories().filter(c => c.kind === 'expense' && !c.monthlyPlan);
-    const prevIncome = (() => { const c = cycleAt(-1); return svc.getTransactions({ from: c.from, to: c.to, type: 'income' }).reduce((a, t) => a + t.amount, 0); })();
+    const prevIncome = (() => { const c = cycleAt(-1); return svc.getTransactions({ from: c.from, to: c.to, type: 'income' }).reduce((a, t) => a + received(t), 0); })();
     body = `${tabs}
       <div class="tiles" style="margin-top:12px">
         <div class="tile"><div class="l">งบรวม</div><div class="v">${baht(planned)}</div></div>

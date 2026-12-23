@@ -5,7 +5,7 @@ import type { UpcomingBill } from '../../src/engines/safe-to-spend.js';
 import { daysBetween, parseDate } from '../../src/dates.js';
 import { env, isNoData, maps, nextDay, prefs, storage, svc, tryDo } from '../core.js';
 import * as U from '../ui.js';
-import { dayName, figure, icon, num, txText, whole, wholeUp } from './parts.js';
+import { dayName, figure, icon, num, txAmount, txText, whole, wholeUp } from './parts.js';
 
 const { $, esc } = U;
 /** The picked day. null = follow today. */
@@ -126,7 +126,7 @@ function drawDay() {
 function txLine(t: Transaction, m: ReturnType<typeof maps>) {
   const x = txText(t, m);
   return `<button class="li" data-tx="${t.id}">${icon(x.icon)}<span class="tx"><b>${esc(x.name)}</b><small>${esc(x.sub)}</small></span>
-    <strong class="${t.type === 'income' ? 'in' : ''}">${t.type === 'income' ? '+' : ''}${num(t.amount)}</strong></button>`;
+    ${txAmount(t, 'in')}</button>`;
 }
 
 // ---------------- today and money set aside ----------------
