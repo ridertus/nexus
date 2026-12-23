@@ -1,11 +1,11 @@
 // NEXUS PWA — all views. Engine = ../src (same code + tests as the CLI).
-import { ClosedGoalError, NexusService } from '../src/service.js';
 import type { Transaction, Category, Account, Bill, Goal } from '../src/types.js';
 import { parseBaht } from '../src/money.js';
 import { defaultData } from '../src/seed.js';
-import { addMonths, cycleFor, daysBetween, parseDate, toDateStr, type DateRange } from '../src/dates.js';
-import { isEverydayExpense } from '../src/engines/ledger.js';
-import { LocalStorageStore, safeStorage } from './browser-store.js';
+import { daysBetween, parseDate } from '../src/dates.js';
+import { cycleAt, cycleLabel, env, firstRun, guard, maps, prefs, prevDay, setPrefs, storage, svc, tryDo } from './core.js';
+import { drawTopo } from './topo.js';
+import { afterHome, homeAction, homeEntryDate, viewHome } from './views/home.js';
 import { catIcon, accIcon, ICON_CHOICES } from './icons.js';
 import { loadDemo } from './demo.js';
 import * as U from './ui.js';
@@ -14,15 +14,8 @@ const { $, $$, esc, ic, baht } = U;
 const APP_VERSION = '3.1.0';
 
 // ------------------------------------------------------------------ boot
-const storage = safeStorage();
-const store = new LocalStorageStore(storage.ls);
-const firstRun = !store.exists();
-const svc = new NexusService(store);
-let prefs = U.loadPrefs();
-U.applyTheme(prefs);
+U.applyAccent(prefs);
 U.setHaptics(prefs.haptics);
-matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => U.applyTheme(prefs));
-const setPrefs = (p: Partial<U.Prefs>) => { prefs = { ...prefs, ...p }; U.savePrefs(prefs); };
 
 type Route = { page: string; sub?: string };
 const st = {
@@ -31,46 +24,8 @@ const st = {
   taxBasis: 'projected' as 'projected' | 'actual',
   taxYear: Number(svc.today().slice(0, 4)),
 };
-let installEvt: any = null;
 
 // ------------------------------------------------------------------ helpers
-function maps() {
-  const cats = new Map(svc.getCategories(true).map(c => [c.id, c]));
-  const accs = new Map(svc.getAccounts(true).map(a => [a.id, a]));
-  return { cats, accs };
-}
-const nextDay = (d: string) => { const p = parseDate(d); return new Date(Date.UTC(p.y, p.m - 1, p.d + 1)).toISOString().slice(0, 10); };
-const prevDay = (d: string) => { const p = parseDate(d); return new Date(Date.UTC(p.y, p.m - 1, p.d - 1)).toISOString().slice(0, 10); };
-const lastDay = (r: DateRange) => prevDay(r.to);
-function cycleAt(offset: number): DateRange {
-  const base = cycleFor(svc.today(), svc.getSettings().cycleStartDay);
-  if (!offset) return base;
-  const p = parseDate(base.from);
-  const m = addMonths(p.y, p.m, offset);
-  return cycleFor(toDateStr(m.y, m.m, Math.min(p.d, 28)), svc.getSettings().cycleStartDay);
-}
-const cycleLabel = (r: DateRange) => `${U.dShort(r.from)} – ${U.dMed(lastDay(r))}`;
-/** Run an action; on error show it and return false. */
-function tryDo(fn: () => unknown): boolean {
-  try { fn(); return true; } catch (e) { showError(e); return false; }
-}
-function guard<T>(fn: () => T): T | undefined {
-  try { return fn(); } catch (e) { showError(e); return undefined; }
-}
-function showError(e: unknown) {
-  U.buzz(40);
-  if (e instanceof ClosedGoalError) return closedGoalSheet(e.goalId);
-  U.toast((e as Error).message, { error: true });
-}
-/** Entries of a finished goal are settled: say why, and offer the way out. */
-function closedGoalSheet(goalId: string) {
-  const g = svc.snapshot().goals.find(x => x.id === goalId)!;
-  U.confirmSheet({
-    title: 'เป้านี้จบแล้ว', ok: 'เปิดเป้ากลับ',
-    body: `รายการนี้เป็นเงินออมของ <b>${esc(g.name)}</b> ถ้ายกเลิก กู้คืน หรือแก้ยอดตอนนี้ ยอดเงินออมจะไม่ตรง ให้เปิดเป้ากลับก่อน แล้วค่อยทำอีกครั้ง${g.closed?.purchaseTxId ? `<br><br>รายการซื้อ ${baht(g.closed.amount)} ของเป้านี้จะถูกยกเลิกด้วย` : ''}`,
-    onOk: () => { if (tryDo(() => svc.reopenGoal(goalId))) { render(); U.toast(`เปิดเป้า ${g.name} กลับแล้ว`); } },
-  });
-}
 /** Section header (spec 3): Thai h2 + tracked EN label, optional counter chip and link. `code` keeps v2's
  *  "02 BUDGET" style ids; only the words are shown. `icon` is kept for call-site compatibility. */
 const secH = (code: string, title: string, _icon: string, link?: { href: string; label: string }, counter?: { text: string; sr: string }) => `
@@ -90,9 +45,6 @@ function numCur(satang: number, unit = '฿') {
   const p = U.bahtParts(satang);
   return `<span class="n">${p.neg ? '−' : ''}${p.int}${p.dec ? `<span class="dec">${p.dec}</span>` : ''}</span><span class="cur">${unit}</span>`;
 }
-/** Status chip: the English word is visual, the Thai meaning is read out (spec 7: never colour alone). */
-/** Decision 12: nothing recorded yet — no transactions and every account balance is zero. */
-const isNoData = () => svc.snapshot().transactions.length === 0 && svc.getAccounts().every(a => a.balance === 0);
 const statusChip = (cls: 'pos' | 'warn' | 'neg' | 'info' | 'none', en: string, th: string) =>
   `<span class="schip ${cls}"><span aria-hidden="true">${en}</span><span class="sr">${esc(th)}</span></span>`;
 
@@ -124,30 +76,30 @@ const NAV = [
   { page: 'ledger', label: 'รายการ', icon: 'list' },
   { page: 'add', label: 'จด', icon: 'plus' },
   { page: 'plan', label: 'แผน', icon: 'plan' },
-  { page: 'more', label: 'เพิ่มเติม', icon: 'more' },
+  { page: 'more', label: 'ระบบ', icon: 'more' },
 ];
 function shell() {
   document.body.innerHTML = `
-  <a class="sr" href="#view">ข้ามไปเนื้อหา</a>
+  <a class="sr skip" href="#view">ข้ามไปเนื้อหา</a>
+  <canvas id="topo" width="560" height="980" aria-hidden="true"></canvas>
   <div class="shell">
     <nav class="rail" aria-label="เมนูหลัก">
-      <div class="brand">NEXUS</div><div class="brand-sub">FINANCE OS</div>
       <button class="add" data-act="add">${ic('plus')}<span>จด</span></button>
       ${NAV.filter(n => n.page !== 'add').map(n => `<a href="#${n.page}" data-nav="${n.page}">${ic(n.icon)}<span>${n.label}</span></a>`).join('')}
       <a href="#more-tax" data-nav="tax">${ic('tax')}<span>ภาษี</span></a>
-      <div class="grow"></div><div class="vtext" aria-hidden="true">OVER THE MONTH / INTO THE BLACK</div>
     </nav>
     <div class="main">
-      <header class="topbar"><div class="wrap" id="topbar"></div></header>
+      <header class="topbar" id="topbar"></header>
       <div id="demo"></div>
       <main class="wrap" id="view" tabindex="-1"></main>
     </div>
   </div>
   <nav class="nav" aria-label="เมนูหลัก">
     ${NAV.map(n => n.page === 'add'
-      ? `<button class="fab" data-act="add" aria-label="จดรายการใหม่">${ic('plus')}</button>`
+      ? `<button class="plus" data-act="add" aria-label="จดรายการใหม่">${ic('plus')}</button>`
       : `<a href="#${n.page}" data-nav="${n.page}">${ic(n.icon)}<span>${n.label}</span></a>`).join('')}
   </nav>`;
+  drawTopo($<HTMLCanvasElement>('#topo')!);
 }
 
 function route(): Route {
@@ -163,36 +115,32 @@ function render() {
   $$('.nav [data-nav]').forEach(a => { if (a.getAttribute('data-nav') === 'more' && r.page === 'more') a.setAttribute('aria-current', 'page'); });
   $('#demo')!.innerHTML = prefs.demo ? `<div class="demo-bar"><div class="in"><b>โหมดตัวอย่าง</b><span>ข้อมูลสมมติ ลองกดเล่นได้เลย</span><button data-act="end-demo">เริ่มใช้จริง</button></div></div>` : '';
   const views: Record<string, () => [string, string]> = {
-    home: viewHome, ledger: viewLedger, plan: () => viewPlan(r.sub), more: () => viewMore(r.sub),
+    home: () => ['', viewHome()], ledger: viewLedger, plan: () => viewPlan(r.sub), more: () => viewMore(r.sub),
   };
-  const [head, body] = (views[r.page] ?? viewHome)();
-  $('#topbar')!.innerHTML = systemStrip();
+  const [head, body] = (views[r.page] ?? views.home!)();
+  const focus = focusKey();
+  $('#topbar')!.innerHTML = topbar();
   $('#view')!.innerHTML = head + body;
-  // Motion (spec 5): stagger in only when the route changes — never on same-page re-renders
-  // (saving an entry, visibilitychange, storage sync, ledger cycle paging).
-  const key = `${r.page}/${r.sub ?? ''}`;
-  if (key !== lastRouteKey) { staggerIn($('#view')!); lastRouteKey = key; }
   afterRender(r);
+  if (focus) $('#view')!.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
 }
-let lastRouteKey = '';
-/** Give each top-level block `.st` and `--i` (capped at 14). Layout wrappers (.home-grid, .two) are looked through. */
-function staggerIn(view: HTMLElement) {
-  const items: HTMLElement[] = [];
-  for (const el of Array.from(view.children) as HTMLElement[]) {
-    if (el.matches('.home-grid, .two')) for (const col of Array.from(el.children)) items.push(...(Array.from(col.children) as HTMLElement[]));
-    else items.push(el);
-  }
-  items.forEach((el, i) => { el.classList.add('st'); el.style.setProperty('--i', String(Math.min(i, 14))); });
+/** Selector for the focused control inside the page, so a re-render can put focus back on it. */
+function focusKey(): string | null {
+  const a = document.activeElement;
+  if (!a || !$('#view')!.contains(a) || a.id === 'view') return null;
+  if (a.id) return `#${CSS.escape(a.id)}`;
+  const data = [...a.attributes].filter(x => x.name.startsWith('data-'));
+  return data.length ? a.tagName.toLowerCase() + data.map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join('') : null;
 }
-
-// System strip (spec 4.1): tri-colour mark + NEXUS // FINANCE OS · date and time in Bangkok, Gregorian year.
+// Top bar: name, the cycle and Bangkok time.
 const bkkTime = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
-const stripStamp = () => `${svc.today().replace(/-/g, '.')} · ${bkkTime()}`;
-const systemStrip = () => `<div class="sys-l"><i class="tri-v" aria-hidden="true"></i><span class="sys">NEXUS // FINANCE OS</span></div>
-  <span class="sys" id="sys-clock">${stripStamp()}</span>`;
-setInterval(() => { const c = $('#sys-clock'); if (c) c.textContent = stripStamp(); }, 20000);
+function topbar() {
+  const c = cycleAt(0), a = parseDate(c.from), last = prevDay(c.to);
+  const range = a.m === parseDate(last).m ? `${a.d}–${U.dShort(last)}` : `${U.dShort(c.from)}–${U.dShort(last)}`;
+  return `<div class="in"><b>NEXUS</b><span class="eb"><span>รอบ <em>${range}</em></span><em id="clk">${bkkTime()}</em></span></div>`;
+}
+setInterval(() => { const c = $('#clk'); if (c) c.textContent = bkkTime(); }, 20000);
 
-const MON_EN = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 /**
  * Module header (spec 4.2, Decision 8): breadcrumb + hatch tail, Thai <h1> + EN subtitle,
  * yellow lead → ticked rule → optional counter chip. Sub-pages get a back link before the breadcrumb.
@@ -203,160 +151,6 @@ function moduleHeader(o: { crumb: string; th: string; en: string; counter?: stri
     <div class="mh-title"><h1 tabindex="-1">${esc(o.th)}</h1><span class="mh-en" aria-hidden="true">${esc(o.en)}</span></div>
     <div class="mh-rule" aria-hidden="true"><i class="lead"></i><i class="tk"></i>${o.counter ? `<span class="chip-y">${esc(o.counter)}</span>` : ''}</div>
   </header>`;
-}
-
-// ------------------------------------------------------------------ HOME
-function viewHome(): [string, string] {
-  const today = svc.today();
-  const s = svc.getSafeToSpend();
-  const m = maps();
-  const todayTx = svc.getTransactions({ from: today, to: nextDay(today) });
-  const todayExp = todayTx.filter(isEverydayExpense).reduce((a, t) => a + t.amount, 0);
-  const dayBudget = Math.floor((s.safeToSpend + todayExp) / s.daysLeft / 100) * 100;
-  const leftToday = dayBudget - todayExp;
-  const bad = s.shortfall > 0;
-  const p = U.bahtParts(s.safeToSpend);
-  const base = Math.max(s.available, s.reserved.total, 1);
-  const w = (v: number) => `${Math.max(0, (v / base) * 100).toFixed(2)}%`;
-  const elapsed = (daysBetween(s.cycle.from, today) + 1) / daysBetween(s.cycle.from, s.cycle.to);
-
-  // NEAR LIMIT (Decision 2): total budget used faster than the cycle has elapsed (+10%), or today over its share.
-  const bud = svc.getBudgets();
-  const plannedAll = bud.lines.reduce((a, l) => a + l.plan, 0), spentAll = bud.lines.reduce((a, l) => a + l.spent, 0);
-  const budgetFast = plannedAll > 0 && (spentAll / plannedAll) * 100 > elapsed * 100 + 10;
-  const near = !bad && (budgetFast || leftToday < 0);
-  const noData = isNoData();
-  const chip = noData ? statusChip('none', 'NO DATA', 'สถานะ: ยังไม่มีข้อมูล')
-    : bad ? statusChip('neg', 'SHORTFALL', 'สถานะ: เงินไม่พอ')
-    : near ? statusChip('warn', 'NEAR LIMIT', 'สถานะ: ใกล้เกินงบ')
-    : statusChip('pos', 'ON TRACK', 'สถานะ: ตามแผน');
-  const todayPct = dayBudget ? Math.min(100, (todayExp / dayBudget) * 100) : todayExp ? 100 : 0;
-
-  const hero = svc.getSettings().incomeMode === 'none' ? heroRunway(todayExp) : `
-  <section class="hero ${bad ? 'bad' : near ? 'near' : ''}" aria-labelledby="sts-l">
-    <div class="hero-top"><span class="hl" id="sts-l"><span aria-hidden="true">SAFE TO SPEND · </span><span class="th">${bad ? 'เงินไม่พอสำหรับสิ่งที่กันไว้' : 'ใช้ได้อีกในรอบนี้'}</span></span>${chip}</div>
-    <div class="hero-amt ${bad ? 'neg' : ''}" aria-live="polite">${bad ? numCur(-s.shortfall) : numCur(s.safeToSpend)}</div>
-    <div class="hero-sub">${bad ? `ขาดอยู่ <b class="neg">${baht(s.shortfall)}</b> — ลองเลื่อนการออมหรือลดค่าใช้จ่าย` : `เฉลี่ย <b>${baht(s.perDay)}</b>/วัน · อีก <b>${s.daysLeft}</b> วัน`} · รอบ ${esc(cycleLabel(s.cycle))}${budgetFast && !bad ? ' · <span class="warn">งบรวมใช้เร็วกว่าแผน</span>' : ''}</div>
-    ${noData ? '' : `<div class="cap">
-      <div class="cap-bar" role="img" aria-label="เงินที่มี ${baht(s.available)} แบ่งเป็นใช้ได้ ${baht(s.safeToSpend)} บิล ${baht(s.reserved.bills)} ออม ${baht(s.reserved.goals)} ภาษี ${baht(s.reserved.tax)}">
-        ${s.safeToSpend ? `<i class="free" style="width:${w(s.safeToSpend)}"></i>` : ''}
-        ${s.reserved.bills ? `<i class="lock l1" style="width:${w(s.reserved.bills)}"></i>` : ''}
-        ${s.reserved.goals ? `<i class="lock l2" style="width:${w(s.reserved.goals)}"></i>` : ''}
-        ${s.reserved.tax ? `<i class="lock l3" style="width:${w(s.reserved.tax)}"></i>` : ''}
-      </div>
-      <div class="cap-legend">
-        <span><i class="sw free" aria-hidden="true"></i>ใช้ได้ ${baht(s.safeToSpend)}</span>
-        <span><i class="sw l1" aria-hidden="true"></i>บิล ${baht(s.reserved.bills)}</span>
-        <span><i class="sw l2" aria-hidden="true"></i>ออม ${baht(s.reserved.goals)}</span>
-        <span><i class="sw l3" aria-hidden="true"></i>ภาษี ${baht(s.reserved.tax)}</span>
-      </div>
-    </div>`}
-    <div class="today">
-      <div class="t-top"><span class="hl"><span aria-hidden="true">TODAY · </span><span class="th">${leftToday < 0 ? 'ใช้เกินวันนี้' : 'วันนี้เหลือ'}</span></span><span class="t-val ${leftToday < 0 ? 'over' : ''}">${numCur(leftToday)}</span></div>
-      <div class="t-bar" aria-hidden="true"><i class="${leftToday < 0 ? 'over' : ''}" style="width:${todayPct}%"></i></div>
-      <div class="t-foot"><span>ใช้ ${baht(todayExp)}</span><span>/ ${baht(dayBudget)}</span></div>
-    </div>
-  </section>`;
-
-  // stat tiles (spec 4.4, Decision 5): engine numbers only
-  const accsAll = svc.getAccounts();
-  const balTotal = accsAll.reduce((a, x) => a + x.balance, 0);
-  const balSpend = accsAll.filter(a => a.spendable).reduce((a, x) => a + x.balance, 0);
-  const cf = svc.getCashFlow(2);
-  const cfPrev = cf[0]!, cfNow = cf[1]!;
-  const dNet = cfNow.net - cfPrev.net;
-  const stats = `
-  <section class="stats" aria-label="สรุปยอดเงิน">
-    <div class="stat"><span class="ml"><span aria-hidden="true">TOTAL BALANCE</span><span class="th">ยอดรวม</span></span>
-      <span class="sv ${balTotal < 0 ? 'neg' : ''}">${numCur(balTotal)}</span>
-      <span class="sl">ใช้จ่ายได้ ${baht(balSpend)}<br>ออม ${baht(balTotal - balSpend)}</span></div>
-    <div class="stat"><span class="ml"><span aria-hidden="true">NET</span><span class="th">สุทธิเดือนนี้</span></span>
-      <span class="sv ${cfNow.net < 0 ? 'neg' : ''}">${numCur(cfNow.net)}</span>
-      <span class="sl ${dNet > 0 ? 'pos' : dNet < 0 ? 'neg' : ''}">${dNet ? `<span aria-hidden="true">${dNet > 0 ? '▲' : '▼'} </span><span class="sr">${dNet > 0 ? 'เพิ่มขึ้น' : 'ลดลง'} </span>${baht(Math.abs(dNet))} จากเดือนก่อน` : 'เท่ากับเดือนก่อน'}</span></div>
-  </section>`;
-
-  // notices
-  const notes: string[] = [];
-  const overdue = s.unpaidBills.filter(b => b.due < today);
-  for (const b of overdue.slice(0, 2)) notes.push(`<div class="notice neg">${noteChip('neg')}<span><b>${esc(b.name)}</b> เลยกำหนด ${-daysBetween(today, b.due)} วัน · ${baht(b.amount)}</span><button class="act" data-pay="${b.billId}">จ่ายแล้ว</button></div>`);
-  const txCount = svc.snapshot().transactions.length;
-  const lastB = prefs.lastBackup;
-  if (!prefs.demo && txCount >= 15 && (!lastB || daysBetween(lastB, today) > 14)) {
-    notes.push(`<div class="notice warn">${noteChip('warn')}<span>${lastB ? `สำรองข้อมูลล่าสุด ${daysBetween(lastB, today)} วันก่อน` : 'ยังไม่เคยสำรองข้อมูล'} — ข้อมูลอยู่ในเครื่องนี้เท่านั้น</span><a class="act" href="#more-backup">สำรอง</a></div>`);
-  }
-  if (installEvt && !prefs.dismissInstall) notes.push(`<div class="notice">${ic('phone')}<span>ติดตั้ง NEXUS เป็นแอป เปิดได้จากหน้าจอหลัก ใช้ได้แม้ออฟไลน์</span><button class="act" data-act="install">ติดตั้ง</button></div>`);
-
-  if (!storage.persistent) notes.unshift(`<div class="notice neg">${noteChip('neg')}<span>เบราว์เซอร์นี้ไม่อนุญาตให้เก็บข้อมูล — ข้อมูลจะหายเมื่อปิดหน้านี้</span></div>`);
-  // bills
-  const cycleBills = svc.getUpcomingBills();
-  const bills = billOrder(cycleBills).slice(0, 4);
-  const billsHtml = svc.getBills().filter(b => b.active).length === 0
-    ? emptyBox('NO BILLS', 'ยังไม่มีบิลประจำ', 'เพิ่มค่าห้อง ค่าเน็ต Subscription เพื่อให้ "ใช้ได้" แม่นขึ้น', `<a class="btn sm" href="#plan-bills">เพิ่มบิล</a>`)
-    : bills.length === 0 ? emptyBox('NO BILLS DUE', 'ไม่มีบิลในรอบนี้')
-    : `<div class="plates">${bills.map(b => billRow(b, today)).join('')}</div>`;
-
-  // budgets
-  const lines = [...bud.lines].sort((a, b) => b.percentUsed - a.percentUsed).slice(0, 4);
-  const budHtml = lines.length === 0
-    ? emptyBox('NO BUDGET', 'ยังไม่ได้ตั้งงบ', 'แนะนำให้จดอย่างเดียวสัก 2–4 สัปดาห์ แล้วค่อยตั้งงบจากตัวเลขจริง', `<a class="btn sm" href="#plan">ไปที่แผน</a>`)
-    : `<div class="card rows">${lines.map(l => budRow(l, elapsed)).join('')}</div>`;
-
-  // recent
-  const recent = svc.getTransactions({ limit: 6 });
-  const recentHtml = recent.length === 0
-    ? emptyBox('NO ENTRIES', 'ยังไม่มีรายการ', 'กดปุ่ม + สีเหลืองเพื่อจดรายการแรก', `<button class="btn primary" data-act="add">${ic('plus')}จดรายการ</button>`)
-    : `<div class="card rows">${recent.map(t => txRow(t, m)).join('')}</div>`;
-
-  // goals
-  const goals = svc.getGoals().slice(0, 3);
-  const goalsHtml = goals.length ? `<div class="goals">${goals.map(g => goalCard(g)).join('')}</div>` : '';
-
-  const body = `
-  <div class="home-grid">
-    <div>
-      ${hero}
-      ${stats}
-      ${notes.join('')}
-      <div class="sec">${secH('02 BUDGET', 'งบรอบนี้', 'tag', { href: '#plan', label: 'ทั้งหมด' })}${budHtml}</div>
-    </div>
-    <div>
-      <div class="sec">${secH('03 UPCOMING', 'บิลที่ต้องจ่าย', 'calendar', { href: '#plan-bills', label: 'จัดการ' }, cycleBills.length ? { text: `${s.unpaidBills.length} / ${cycleBills.length}`, sr: `ค้างจ่าย ${s.unpaidBills.length} จาก ${cycleBills.length} บิลในรอบนี้` } : undefined)}${billsHtml}</div>
-      <div class="sec">${secH('04 RECENT', 'ล่าสุด', 'list', { href: '#ledger', label: 'ดูทั้งหมด' })}${recentHtml}</div>
-      ${goalsHtml ? `<div class="sec">${secH('05 GOALS', 'เป้าหมาย', 'target', { href: '#plan-goals', label: 'จัดการ' })}${goalsHtml}</div>` : ''}
-    </div>
-  </div>`;
-  return [moduleHeader({ crumb: 'HOME', th: 'ภาพรวม', en: 'OVERVIEW', counter: MON_EN[Number(today.slice(5, 7)) - 1] }), body];
-}
-
-function heroRunway(todayExp: number) {
-  const r = svc.getRunway();
-  const short = r.days !== null && r.days < 30;
-  const dayLabel = r.days === null ? '—' : r.days > 999 ? '999+' : String(r.days);
-  const avg = r.flexiblePerDay;
-  const meter = avg ? Math.min(100, (todayExp / avg) * 100) : todayExp ? 100 : 0;
-  const over = !!avg && todayExp > avg;
-  const chip = r.days === null ? (isNoData() ? statusChip('none', 'NO DATA', 'สถานะ: ยังไม่มีข้อมูล') : '')
-    : short ? statusChip('warn', 'SHORT RUNWAY', 'สถานะ: เงินพอใช้น้อยกว่า 30 วัน')
-    : statusChip('pos', 'ON TRACK', 'สถานะ: เงินพอใช้เกิน 30 วัน');
-  return `
-  <section class="hero ${short ? 'near' : ''}" aria-labelledby="rw-l">
-    <div class="hero-top"><span class="hl" id="rw-l"><span aria-hidden="true">RUNWAY · </span><span class="th">เงินใช้จ่ายที่มี พอใช้อีกประมาณ</span></span>${chip}</div>
-    <div class="hero-amt" aria-live="polite"><span class="n">${dayLabel}</span><span class="cur unit">วัน</span></div>
-    <div class="hero-sub">${r.days === null ? 'จดรายจ่ายสักพัก แล้วระบบจะคำนวณให้' : `ถึงประมาณ <b>${U.dMed(r.runOutDate!)}</b> · ใช้เฉลี่ย <b>${baht(r.burnPerDay)}</b>/วัน`} · เฉลี่ยจาก ${r.daysObserved} วันล่าสุด</div>
-    ${r.lowData && r.days !== null ? `<div class="notice">${ic('alert')}<span>ข้อมูลยังน้อย (${r.daysObserved} วัน) ตัวเลขจะนิ่งขึ้นเมื่อจดครบ 2 สัปดาห์</span></div>` : ''}
-    <div class="rows hero-kv">
-      <div class="kv"><span class="k">เงินใช้จ่ายตอนนี้</span><span class="v">${baht(r.spendable)}</span></div>
-      <div class="kv"><span class="k">ใช้ทั่วไปเฉลี่ย / วัน</span><span class="v">${baht(r.flexiblePerDay)}</span></div>
-      <div class="kv"><span class="k">บิลประจำ / วัน</span><span class="v">${baht(r.billsPerDay)}</span></div>
-      ${r.withSavings !== r.spendable ? `<div class="kv"><span class="k">ถ้ารวมเงินออม (${baht(r.withSavings)})</span><span class="v">${r.daysWithSavings === null ? '—' : r.daysWithSavings + ' วัน'}</span></div>` : ''}
-      ${r.incomeInWindow ? `<div class="kv"><span class="k">ได้รับเข้ามาใน ${r.daysObserved} วัน</span><span class="v pos">${baht(r.incomeInWindow, { sign: true })}</span></div>` : ''}
-    </div>
-    <div class="today">
-      <div class="t-top"><span class="hl"><span aria-hidden="true">TODAY · </span><span class="th">วันนี้ใช้ไป</span></span><span class="t-val ${over ? 'over' : ''}">${numCur(todayExp)}</span></div>
-      <div class="t-bar" aria-hidden="true"><i class="${over ? 'over' : ''}" style="width:${meter}%"></i></div>
-      <div class="t-foot"><span>เทียบค่าเฉลี่ย</span><span>${baht(avg)}/วัน</span></div>
-    </div>
-  </section>`;
 }
 
 /** Decision 10: unpaid bills first by due date, then paid ones (by due date). */
@@ -628,13 +422,12 @@ function viewSettings(): [string, string] {
     <label class="field"><span>กันเงินไว้จ่ายภาษีต่อเดือน (บาท)</span>
       <input id="set-taxres" inputmode="decimal" value="${s.monthlyTaxReserve ? s.monthlyTaxReserve / 100 : ''}" placeholder="0">
       <div class="hint">ถ้ามีรายได้ที่ไม่ได้ถูกหัก ณ ที่จ่ายพอ ดูยอดแนะนำได้ในหน้าภาษี</div></label>
-    <div class="field"><span>ธีม</span><div class="segctl">${([['auto', 'ตามเครื่อง'], ['light', 'สว่าง'], ['dark', 'มืด']] as const).map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${prefs.theme === k}">${l}</button>`).join('')}</div></div>
     <label class="field"><span>ชื่อที่ใช้ทักทาย (ไม่บังคับ)</span><input id="set-name" value="${esc(prefs.name ?? '')}" maxlength="24" autocomplete="nickname" placeholder="ชื่อเล่น">
       <div class="hint">ใช้ใน Boot Log ตอนเปิดแอปครั้งแรกของวัน · เก็บในเครื่องนี้เท่านั้น</div></label>
     <label class="check"><input type="checkbox" id="set-boot" ${prefs.bootLog !== false ? 'checked' : ''}>แสดง Boot Log ตอนเปิดแอปครั้งแรกของวัน</label>
     <p class="fine" style="margin:-4px 0 6px">ไม่แสดงในโหมดตัวอย่าง หรือเมื่อเครื่องตั้งค่าให้ลดการเคลื่อนไหว</p>
     <label class="check"><input type="checkbox" id="set-hap" ${prefs.haptics ? 'checked' : ''}>สั่นเบา ๆ เมื่อบันทึก (Android)</label>
-    ${installEvt ? `<button class="btn block dark" data-act="install" style="margin-top:12px">${ic('phone')}ติดตั้งเป็นแอป</button>` : ''}
+    ${env.installEvt ? `<button class="btn block dark" data-act="install" style="margin-top:12px">${ic('phone')}ติดตั้งเป็นแอป</button>` : ''}
   </div>`;
   return [moduleHeader({ crumb: 'MORE / SETTINGS', th: 'ตั้งค่า', en: 'SETTINGS', back: '#more' }), body];
 }
@@ -1245,7 +1038,7 @@ function showBootLog() {
     done = true;
     window.removeEventListener('keydown', onKey, true);
     el.classList.add('out');
-    setTimeout(() => { el.remove(); document.body.style.overflow = ''; ($('.mh h1') as HTMLElement | null)?.focus(); }, 300);
+    setTimeout(() => { el.remove(); document.body.style.overflow = ''; ($('#view h1') as HTMLElement | null)?.focus(); }, 300);
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') close(e);
@@ -1258,6 +1051,7 @@ function showBootLog() {
 
 // ------------------------------------------------------------------ events (delegated)
 function afterRender(r: Route) {
+  afterHome();
   if (r.page === 'ledger') {
     renderChart(); renderLedgerList();
     const q = $('#q') as HTMLInputElement | null;
@@ -1276,12 +1070,12 @@ function afterRender(r: Route) {
 }
 
 document.addEventListener('click', e => {
-  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-tx],[data-pay],[data-plan],[data-bill],[data-goal],[data-contrib],[data-acc],[data-cat],[data-cattab],[data-ltype],[data-cyc],[data-href],[data-theme-set],[data-taxyear],[data-taxbasis],[data-allow],[data-setreserve],[data-income]');
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-h],[data-tx],[data-pay],[data-plan],[data-bill],[data-goal],[data-contrib],[data-acc],[data-cat],[data-cattab],[data-ltype],[data-cyc],[data-href],[data-taxyear],[data-taxbasis],[data-allow],[data-setreserve],[data-income]');
   if (!t || t.closest('.sheet') && !t.matches('[data-href]')) return;
   const d = t.dataset;
   if (d.act) {
     const a = d.act;
-    if (a === 'add') openQuickAdd();
+    if (a === 'add') openQuickAdd($('#h-day') ? { date: homeEntryDate() } : {});
     else if (a === 'new-bill') billForm();
     else if (a === 'new-goal') goalForm();
     else if (a === 'new-acc') accountForm();
@@ -1291,9 +1085,10 @@ document.addEventListener('click', e => {
     else if (a === 'export-csv') { U.download(`nexus-${svc.today()}.csv`, svc.exportCsv(), 'text/csv;charset=utf-8'); }
     else if (a === 'reset') U.confirmSheet({ title: 'ล้างข้อมูลทั้งหมด?', danger: true, ok: 'ล้างข้อมูล', body: 'รายการ บัญชี บิล และเป้าหมายทั้งหมดในเครื่องนี้จะถูกลบ ย้อนกลับไม่ได้ ถ้ายังไม่ได้สำรอง ให้กดยกเลิกแล้วดาวน์โหลดไฟล์สำรองก่อน', onOk: () => { svc.replaceAll(defaultData()); setPrefs({ onboarded: false, demo: false, lastBackup: undefined }); location.hash = '#home'; render(); onboarding(); } });
     else if (a === 'end-demo') U.confirmSheet({ title: 'เริ่มใช้จริง?', ok: 'ล้างข้อมูลตัวอย่าง', body: 'ข้อมูลตัวอย่างทั้งหมดจะถูกล้าง แล้วเริ่มตั้งค่าบัญชีของคุณ', onOk: () => { svc.replaceAll(defaultData()); setPrefs({ demo: false, onboarded: false }); location.hash = '#home'; render(); onboarding(1); } });
-    else if (a === 'install' && installEvt) { installEvt.prompt(); installEvt.userChoice.finally(() => { installEvt = null; setPrefs({ dismissInstall: true }); render(); }); }
+    else if (a === 'install' && env.installEvt) { env.installEvt.prompt(); env.installEvt.userChoice.finally(() => { env.installEvt = null; setPrefs({ dismissInstall: true }); render(); }); }
     return;
   }
+  if (d.h) return homeAction(d.h);
   if (d.tx) return openEditTx(d.tx);
   if (d.pay) return payBill(d.pay);
   if (d.plan) return openPlan(d.plan);
@@ -1307,7 +1102,6 @@ document.addEventListener('click', e => {
   if (d.ltype) { st.ledger.type = d.ltype as any; $$('[data-ltype]').forEach(b => b.setAttribute('aria-pressed', String(b === t))); return renderLedgerList(); }
   if (d.cyc) { st.ledger.offset = Math.min(0, st.ledger.offset + Number(d.cyc)); return render(); }
   if (d.href) { location.hash = d.href; return; }
-  if (d.themeSet) { setPrefs({ theme: d.themeSet as U.Prefs['theme'] }); U.applyTheme(prefs); return render(); }
   if (d.income) { if (tryDo(() => svc.updateSettings({ incomeMode: d.income as 'regular' | 'none' }))) { U.toast(d.income === 'none' ? 'หน้าหลักจะแสดงว่าเงินพอใช้อีกกี่วัน' : 'กลับเป็นโหมดรอบเงินเดือน'); render(); } return; }
   if (d.taxyear) { st.taxYear = Number(d.taxyear); return render(); }
   if (d.taxbasis) { st.taxBasis = d.taxbasis as any; return render(); }
@@ -1329,6 +1123,7 @@ document.addEventListener('keydown', e => {
   if (!U.sheetOpen() && !typing && !$('#onb') && (e.key === 'n' || e.key === 'N' || e.key === '+')) { e.preventDefault(); openQuickAdd(); }
 });
 
+document.addEventListener('click', e => { if ((e.target as HTMLElement).closest('.skip')) { e.preventDefault(); $('#view')!.focus(); } });
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 window.addEventListener('storage', e => { if (e.key === 'nexus.rev' && !U.sheetOpen()) render(); });
 document.addEventListener('visibilitychange', () => { // new day / other tab
@@ -1337,9 +1132,10 @@ document.addEventListener('visibilitychange', () => { // new day / other tab
   // installed PWAs often resume instead of reloading on a new day: show the day's boot log here too
   if (shouldBoot() && !U.sheetOpen() && !$('#boot')) showBootLog();
 });
-window.addEventListener('beforeinstallprompt', (e: any) => { e.preventDefault(); installEvt = e; if (route().page === 'home') render(); });
+window.addEventListener('beforeinstallprompt', (e: any) => { e.preventDefault(); env.installEvt = e; if (route().page === 'home') render(); });
 
 // ------------------------------------------------------------------ start
+env.render = render;
 shell();
 render();
 if (firstRun || !prefs.onboarded) onboarding();

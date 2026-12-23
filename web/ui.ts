@@ -59,6 +59,8 @@ export function relDays(n: number) {
 export interface Prefs {
   theme: 'auto' | 'light' | 'dark';
   haptics: boolean;
+  /** Accent colour, one of ACCENTS. */
+  accent?: string;
   lastAccount?: string;
   lastBackup?: string;           // ISO date
   demo?: boolean;
@@ -77,7 +79,6 @@ const PREF_KEY = 'nexus.prefs';
 /**
  * Dark is the default. v2 saved the whole prefs object, so 'auto' was stored even when
  * nobody chose it: move that to 'dark' once (Decision 4); an 'auto' picked after that stays.
- * Keep in step with the inline theme script in index.template.html.
  */
 export function loadPrefs(): Prefs {
   let stored: Partial<Prefs> = {};
@@ -92,11 +93,11 @@ export function loadPrefs(): Prefs {
 }
 export function savePrefs(p: Prefs) { try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* ignore */ } }
 
-export function applyTheme(p: Prefs) {
-  const dark = p.theme === 'dark' || (p.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', dark ? '#111111' : '#ECECE9');
+/** The four accents. v4 is dark only; `theme` stays in prefs untouched for going back to v3. */
+export const ACCENTS = [['#f2d02e', 'เหลือง'], ['#fffa00', 'เหลืองสด'], ['#7fe0e8', 'ฟ้า'], ['#ff8fbe', 'ชมพู']] as const;
+export function applyAccent(p: Prefs) {
+  const a = ACCENTS.find(([c]) => c === p.accent)?.[0] ?? ACCENTS[0][0];
+  document.documentElement.style.setProperty('--a', a);
 }
 
 let hapticsOn = true;
@@ -112,7 +113,7 @@ export function toast(msg: string, opts: { undo?: () => void; error?: boolean; a
   const act = opts.undo ? { label: 'เลิกทำ', run: opts.undo, icon: ic('undo') } : opts.action ? { ...opts.action, icon: '' } : null;
   el.innerHTML = `<span class="t-msg"><b class="t-h" aria-hidden="true">${opts.error ? 'ERROR' : 'NEXUS'}</b>${esc(msg)}</span>${act ? `<button type="button">${act.icon}${esc(act.label)}</button>` : ''}`;
   if (act) el.querySelector('button')!.onclick = () => { el!.classList.remove('on'); act.run(); };
-  requestAnimationFrame(() => el!.classList.add('on'));
+  el.classList.add('on');
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => el!.classList.remove('on'), act ? 5000 : 2600);
 }

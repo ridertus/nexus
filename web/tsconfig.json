@@ -4,5 +4,5 @@
     "strict": true, "noUncheckedIndexedAccess": true, "noEmit": true, "skipLibCheck": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": [], "allowImportingTsExtensions": false
   },
-  "include": ["./*.ts"]
+  "include": ["./**/*.ts"]
 }
