@@ -65,7 +65,7 @@ function runwayFigure() {
   return `<section class="h-safe"><h1 tabindex="-1">เงินใช้จ่ายที่มี พอใช้อีก${r.lowData ? 'ประมาณ' : ''}</h1>
     <div class="h-big">${figure(text, r.days === null ? 'ยังคำนวณไม่ได้' : `${text} วัน`, r.days !== null && r.days < 30 ? 'short' : '')}<span class="out" aria-hidden="true">วัน</span></div>
     <p class="h-note">${r.days === null ? 'จดรายจ่ายสักพัก แล้วระบบจะคำนวณให้'
-      : `เงินหมดราว <b>${U.dMed(r.runOutDate!)}</b> ถ้าใช้เฉลี่ยวันละ <b>${num(r.burnPerDay)}</b> บาท`}</p>
+      : `เงินหมดราว <b>${U.dMed(r.runOutDate!)}</b> ถ้าใช้เฉลี่ยวันละ <b>${whole(r.burnPerDay)}</b> บาท`}</p>
     ${r.lowData && r.days !== null ? `<p class="h-note late">ค่าประมาณจากข้อมูล ${r.daysObserved} วัน จะแม่นขึ้นเมื่อจดครบ 2 สัปดาห์</p>` : ''}</section>`;
 }
 
@@ -83,8 +83,8 @@ function notices(today: string) {
 // ---------------- the cycle, day by day ----------------
 function strip(days: DaySummary[]) {
   const today = svc.today();
-  const scale = dayScale(days);
   const perDay = svc.getToday().allowance;
+  const scale = dayScale(days, perDay);
   const h = (v: number) => Math.max(.02, Math.min(1, v / scale));
   const at = days.findIndex(d => d.state === 'today'), n = days.length;
   const cols = days.map(d => {
@@ -111,7 +111,7 @@ function dayText(d: DaySummary) {
     const due = d.billsDue.filter(b => !b.paid);
     if (due.length) return due.map(b => `${b.name} ${num(b.amount)} บาท`).join(', ');
     const { allowance } = svc.getToday();
-    return svc.getSettings().incomeMode === 'none' ? `ใช้เฉลี่ยราว ${num(allowance)} บาท` : `ใช้ได้ราว ${num(allowance)} บาท`;
+    return svc.getSettings().incomeMode === 'none' ? `ใช้เฉลี่ยราว ${whole(allowance)} บาท` : `ใช้ได้ราว ${num(allowance)} บาท`;
   }
   return `ใช้ไป ${num(d.spent)} บาท`;
 }
@@ -159,23 +159,33 @@ function todayCard() {
   const ratio = t.allowance ? Math.min(1, t.spent / t.allowance) : t.spent ? 1 : 0;
   return `<div class="pan key cut"><span class="eb" aria-hidden="true">01 / TODAY</span>
     <div>${figure(abs, abs, over ? 'late' : '')}<small>${label}</small></div>
-    <div><small>ใช้ ${num(t.spent)} จาก ${num(t.allowance)}</small><span class="bar" aria-hidden="true"><i class="${over ? 'o' : ''}" style="transform:scaleX(${ratio.toFixed(3)})"></i></span></div></div>`;
+    <div><small>ใช้ ${num(t.spent)} จาก ${whole(t.allowance)}</small><span class="bar" aria-hidden="true"><i class="${over ? 'o' : ''}" style="transform:scaleX(${ratio.toFixed(3)})"></i></span></div></div>`;
 }
 
 type Layer = { name: string; value: number; colors: [string, string, string] };
+const WHITE: Layer['colors'] = ['#e9e7df', '#b0aea5', '#7f7e77'];
+const ACCENT: Layer['colors'] = ['var(--a)', 'color-mix(in srgb,var(--a) 74%,#000)', 'color-mix(in srgb,var(--a) 52%,#000)'];
 /** Where the spendable money goes, bottom layer first. Tax only when a reserve is set. */
 function layers(): Layer[] {
   const s = svc.getSafeToSpend();
   const out: Layer[] = [
     { name: 'บิลที่รอจ่าย', value: s.reserved.bills, colors: ['#ff9a6b', '#c56a40', '#8f4a2b'] },
-    { name: 'ออมรอบนี้', value: s.reserved.goals, colors: ['#e9e7df', '#b0aea5', '#7f7e77'] },
-    { name: 'ใช้ได้', value: s.safeToSpend, colors: ['var(--a)', 'color-mix(in srgb,var(--a) 74%,#000)', 'color-mix(in srgb,var(--a) 52%,#000)'] },
+    { name: 'ออมรอบนี้', value: s.reserved.goals, colors: WHITE },
+    { name: 'ใช้ได้', value: s.safeToSpend, colors: ACCENT },
   ];
   if (s.reserved.tax) out.unshift({ name: 'กันภาษี', value: s.reserved.tax, colors: ['#a3a39a', '#6c6d67', '#4d4e4a'] });
   return out;
 }
-function miniStack() {
-  const W = 112, ls = layers(), total = ls.reduce((a, l) => a + l.value, 0) || 1;
+/** Without regular income nothing is set aside: just spending money on top of savings. */
+function runwayLayers(): Layer[] {
+  const r = svc.getRunway();
+  return [
+    { name: 'เงินออม', value: r.withSavings - r.spendable, colors: WHITE },
+    { name: 'เงินใช้จ่าย', value: r.spendable, colors: ACCENT },
+  ].filter(l => l.value > 0) as Layer[];
+}
+function miniStack(ls: Layer[]) {
+  const W = 112, total = ls.reduce((a, l) => a + l.value, 0) || 1;
   const pt = (x: number, y: number, z: number) => `${((x - y) * .866).toFixed(1)},${((x + y) * .5 - z).toFixed(1)}`;
   const face = (fill: string, ...ps: [number, number, number][]) => `<polygon fill="${fill}" points="${ps.map(p => pt(...p)).join(' ')}"/>`;
   let z = 0;
@@ -187,21 +197,23 @@ function miniStack() {
 }
 function asideCard() {
   const avg = svc.getSettings().incomeMode === 'none';
-  const v = avg ? svc.getRunway().spendable : svc.getSafeToSpend().reserved.total;
-  return `<button class="pan cut" data-h="aside" aria-haspopup="dialog">${avg ? '' : miniStack()}<span class="eb" aria-hidden="true">02 / VAULT</span>
-    <small>${avg ? 'เงินใช้จ่ายที่มี' : 'กันไว้แล้ว'}<b>${num(v)}</b><span class="sr"> บาท ดูรายละเอียด</span></small></button>`;
+  const s = svc.getSafeToSpend(), short = s.shortfall > 0;
+  const v = avg ? svc.getRunway().spendable : s.reserved.total;
+  const stack = avg ? runwayLayers() : short ? layers().filter(l => l.value) : layers();
+  return `<button class="pan cut" data-h="aside" aria-haspopup="dialog">${miniStack(stack)}<span class="eb" aria-hidden="true">02 / VAULT</span>
+    <small>${avg ? 'เงินใช้จ่าย' : short ? 'ต้องกันไว้' : 'กันไว้แล้ว'}<b>${num(v)}</b><span class="sr"> บาท ดูรายละเอียด</span></small></button>`;
 }
 function openAside() {
   const kv = (k: string, v: string) => `<div class="h-kv"><span>${k}</span><b>${v}</b></div>`;
   if (svc.getSettings().incomeMode === 'none') {
     const r = svc.getRunway();
-    U.openSheet({ title: 'เงินที่มีกับการใช้', body: kv('เงินใช้จ่ายตอนนี้', num(r.spendable)) + kv('ใช้ทั่วไปเฉลี่ยต่อวัน', num(r.flexiblePerDay)) + kv('บิลประจำต่อวัน', num(r.billsPerDay))
+    U.openSheet({ title: 'เงินที่มีกับการใช้', body: kv('เงินใช้จ่ายตอนนี้', num(r.spendable)) + kv('ใช้ทั่วไปเฉลี่ยต่อวัน', whole(r.flexiblePerDay)) + kv('บิลประจำต่อวัน', whole(r.billsPerDay))
       + (r.withSavings !== r.spendable ? kv(`ถ้ารวมเงินออม (${num(r.withSavings)})`, r.daysWithSavings === null ? '—' : `${r.daysWithSavings} วัน`) : '')
       + (r.incomeInWindow ? kv(`ได้รับเข้ามาใน ${r.daysObserved} วัน`, '+' + num(r.incomeInWindow)) : '') });
     return;
   }
   const s = svc.getSafeToSpend();
-  U.openSheet({ title: 'เงินที่กันไว้', body: kv('เงินใช้จ่ายที่มี', num(s.available)) + layers().reverse().map(l => kv(l.name, num(l.value))).join('')
+  U.openSheet({ title: s.shortfall ? 'เงินที่ต้องกันไว้' : 'เงินที่กันไว้', body: kv('เงินใช้จ่ายที่มี', num(s.available)) + layers().reverse().map(l => kv(l.name, num(l.value))).join('')
     + (s.shortfall ? kv('<span class="late">ขาดอยู่</span>', `<span class="late">${num(s.shortfall)}</span>`) : '') });
 }
 

@@ -17,11 +17,13 @@ export interface DaySummary {
 }
 
 /** Full height of the daily chart: the 80th percentile of the days so far, rounded up to ฿100, at least ฿200.
- *  One expensive day then does not flatten all the others. */
-export function dayScale(days: DaySummary[]): Satang {
+ *  One expensive day then does not flatten all the others. The daily allowance also fits in the chart,
+ *  unless it is more than twice the 80th percentile: then it would flatten every day. */
+export function dayScale(days: DaySummary[], allowance: Satang = 0): Satang {
   const spent = days.filter(d => d.state === 'logged' || d.state === 'quiet' || d.state === 'today').map(d => d.spent).sort((a, b) => a - b);
   const p80 = spent[Math.ceil(spent.length * 0.8) - 1] ?? 0;
-  return Math.max(200_00, Math.ceil(p80 / 100_00) * 100_00);
+  const top = allowance <= p80 * 2 ? Math.max(p80, allowance) : p80;
+  return Math.max(200_00, Math.ceil(top / 100_00) * 100_00);
 }
 
 export interface TodaySummary {

@@ -344,6 +344,11 @@ test('daily chart scale: 80th percentile rounded up to 100, at least 200', () =>
   for (let d = 1; d <= 8; d++) spend(d, 210 + d);
   spend(9, 5_000); spend(10, 6_000);
   assert.equal(dayScale(svc.getDays()), B(300));    // the two expensive days do not set the scale
+  // p80 is 218: an allowance up to twice that must fit in the chart, a larger one is ignored
+  assert.equal(dayScale(svc.getDays(), B(100)), B(300));
+  assert.equal(dayScale(svc.getDays(), B(350)), B(400));
+  assert.equal(dayScale(svc.getDays(), B(436)), B(500));
+  assert.equal(dayScale(svc.getDays(), B(437)), B(300));
 });
 
 test('today: an even share of what was free this morning, or the average without regular income', () => {

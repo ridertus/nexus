@@ -26,8 +26,8 @@ export const ICONS: Record<string, string> = {
   // UI
   plus: s('<path d="M12 5v14M5 12h14"/>'),
   homeNav: s('<path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9v11h13V9"/>'),
-  list: s('<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>'),
-  plan: s('<rect x="3" y="4" width="18" height="17" rx="1.5"/><path d="M3 9h18M8 2.5v3M16 2.5v3M7 13h4M7 17h7"/>'),
+  list: s('<path d="M4 6h16M4 12h16M4 18h10"/>'),
+  plan: s('<path d="M4 20V11M11 20V4M18 20v-6M2 20h20"/>'),
   more: s('<rect x="4" y="4" width="6.5" height="6.5"/><rect x="13.5" y="4" width="6.5" height="6.5"/><rect x="4" y="13.5" width="6.5" height="6.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5"/>'),
   back: s('<path d="M15 5l-7 7 7 7"/>'),
   close: s('<path d="M6 6l12 12M18 6L6 18"/>'),
