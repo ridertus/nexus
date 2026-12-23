@@ -389,6 +389,13 @@ export class NexusService {
     this.commit(d => { const g = d.goals.find(x => x.id === id)!; Object.assign(g, patch, { id }); out = { ...g }; });
     return out;
   }
+  /** Undo addGoal. Only while nothing refers to the goal; its assigned savings become unassigned again. */
+  removeGoal(id: ID): void {
+    if (this.goal(id).closed) fail('Goal is closed; reopen it first');
+    // voided entries count too: they can be brought back, and still name the goal
+    if (this.data.transactions.some(t => t.goalId === id || t.goalPurchaseId === id)) fail('Goal has transactions; close it instead');
+    this.commit(d => { d.goals = d.goals.filter(g => g.id !== id); });
+  }
   /** Move money into a goal = transfer from a spending account into a (usually non-spendable) savings account. */
   contributeToGoal(goalId: ID, amount: Satang, fromAccountId: ID, toAccountId = 'acc_savings', date?: DateStr): Transaction {
     return this.addTransaction({ type: 'transfer', amount, accountId: fromAccountId, toAccountId, goalId, date, note: 'goal' });

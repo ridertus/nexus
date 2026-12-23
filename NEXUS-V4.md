@@ -100,6 +100,7 @@ interface NexusData   { /* ...เดิม */ quietDays?: DateStr[] }  // วั
 | `assignSavings(goalId, amount)` | เพิ่ม `earmarked` ห้ามเกิน `unassigned` |
 | `closeGoal(goalId, { outcome, amount?, accountId?, categoryId? })` | ตามตารางถัดไป |
 | `addGoal(goal, startWith?)` | เริ่มเป้าด้วยเงินออมที่ยังไม่มีเป้า ห้ามเกิน `unassigned` |
+| `removeGoal(goalId)` | ลบเป้าออกจริง ใช้กับปุ่มเลิกทำหลังตั้งเป้าใหม่ ปฏิเสธถ้ามีรายการผูกอยู่ (รวมรายการที่ยกเลิกแล้ว) หรือเป้าจบแล้ว |
 | `unassignSavings(goalId, amount)` | คืนเงินที่จัดให้เป้า ใช้กับปุ่มเลิกทำ ห้ามเกิน `earmarked` |
 | `whatIf(run)` | ลองคำสั่งบนสำเนาแล้วอ่านผล ไม่บันทึก ใช้บอกผลก่อนกดยืนยัน ตัวเลขจึงตรงกับหลังบันทึกเสมอ |
 | `reopenGoal(goalId)` | ลบ `closed`, ปลด archived และ void tx การซื้อถ้ามี |

@@ -603,3 +603,25 @@ test('a v4 backup round-trips with its new fields', () => {
   copy.replaceAll(JSON.parse(JSON.stringify(svc.snapshot())));
   assert.deepEqual(copy.snapshot(), svc.snapshot());
 });
+
+test('a new goal can be removed while nothing refers to it', () => {
+  const { svc, pc, saves } = setup();
+  const before = svc.snapshot(), was = numbers(svc);
+  const id = svc.addGoal({ name: 'Phone', target: B(9_000), monthlyContribution: B(500) }, B(1_000)).id;
+  const n = saves();
+  svc.removeGoal(id);
+  assert.equal(saves(), n + 1);
+  assert.deepEqual(svc.snapshot(), before);
+  assert.deepEqual(numbers(svc), was);
+
+  // goals with entries stay, even when the only entry is voided or the goal is closed
+  const refused = (goalId: string, why: RegExp) => { const d = svc.snapshot(); assert.throws(() => svc.removeGoal(goalId), why); assert.deepEqual(svc.snapshot(), d); };
+  refused(pc, /has transactions/);
+  const g2 = svc.addGoal({ name: 'Bag', target: B(900), monthlyContribution: 0 }).id;
+  svc.voidTransaction(svc.contributeToGoal(g2, B(100), 'acc_bank').id);
+  refused(g2, /has transactions/);
+  const g3 = svc.addGoal({ name: 'Hat', target: B(300), monthlyContribution: 0 }).id;
+  svc.closeGoal(g3, { outcome: 'dropped' });
+  refused(g3, /closed/);
+  refused('goal_nope', /Unknown goal/);
+});

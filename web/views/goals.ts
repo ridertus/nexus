@@ -197,7 +197,7 @@ export function goalForm(id?: string) {
       if (!r) return false;
       picked = r.id;
       if (g) U.toast('แก้ไขเป้าแล้ว', { undo: () => { if (tryDo(() => svc.updateGoal(g.id, { name: g.name, target: g.target, monthlyContribution: g.monthlyContribution, targetDate: g.targetDate }))) env.render(); } });
-      else U.toast(`ตั้งเป้า ${r.name} แล้ว`);
+      else U.toast(`ตั้งเป้า ${r.name} แล้ว`, { undo: () => { if (tryDo(() => svc.removeGoal(r.id))) env.render(); } });
       return true;
     },
   });
