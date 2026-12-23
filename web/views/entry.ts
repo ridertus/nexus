@@ -149,7 +149,9 @@ function drawTop() {
     : (e.expr.includes('+') ? `รวม ${num(amount!)} · ` : '') + (tax ? `<b>เข้าบัญชีจริง ${num(received({ amount: amount!, withheld: tax }))} บาท</b><br>` : '') + outcome(amount!);
   const btn = $('[data-k="ok"]', el) as HTMLButtonElement;
   btn.disabled = wrong !== null;
-  btn.textContent = wrong === null ? `บันทึก ${num(amount!)}` : 'บันทึก';
+  const to = e.type === 'transfer' ? maps().accs.get(e.toAccountId!)?.name : maps().cats.get(e.categoryId!)?.name;
+  btn.innerHTML = wrong === null ? `<span>บันทึก ${num(amount!)}</span><span class="to"> · ${esc(to)}</span>` : 'บันทึก';
+  btn.setAttribute('aria-label', wrong === null ? `บันทึก ${num(amount!)} ${to}` : 'บันทึก');
 }
 
 function draw() {

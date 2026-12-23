@@ -109,14 +109,16 @@ export class NexusService {
 
   getTransactions(q: TransactionQuery = {}): Transaction[] {
     const text = q.text?.toLowerCase();
-    const catName = new Map(this.data.categories.map(c => [c.id, c.name.toLowerCase()]));
+    const names = new Map([...this.data.categories, ...this.data.accounts, ...this.data.goals].map(x => [x.id, x.name]));
+    // everything a list shows about an entry; transfers have no category, so the word itself finds them
+    const words = (t: Transaction) => [t.note, t.type === 'transfer' ? 'โอน' : '', ...[t.categoryId, t.accountId, t.toAccountId, t.goalId, t.goalPurchaseId].map(id => names.get(id ?? ''))].join('\n').toLowerCase();
     const out = this.data.transactions.filter(t =>
       (q.includeVoided || !t.voided) &&
       (!q.from || t.date >= q.from) && (!q.to || t.date < q.to) &&
       (!q.accountId || t.accountId === q.accountId || t.toAccountId === q.accountId) &&
       (!q.categoryId || t.categoryId === q.categoryId) &&
       (!q.type || t.type === q.type) &&
-      (!text || (t.note ?? '').toLowerCase().includes(text) || (t.categoryId && catName.get(t.categoryId)?.includes(text))),
+      (!text || words(t).includes(text)),
     ).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
     return structuredClone(q.limit ? out.slice(0, q.limit) : out);
   }

@@ -6,6 +6,9 @@
 .keypad button:focus-visible { outline-offset: -3px; }
 .keypad svg { display: block; width: 26px; height: 26px; margin: 0 auto; }
 .keypad .save { grid-column: span 2; padding: 0 6px; background: var(--a); color: var(--on-a); font-size: 19px; font-weight: 700; }
+.entry .save:not([disabled]) { display: flex; align-items: center; justify-content: center; white-space: pre; font-size: 18px; }
+.entry .save span { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.entry .save .to { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .keypad .save:focus-visible { outline: 2px solid var(--on-a); outline-offset: -5px; }
 .keypad .save[disabled] { background: var(--c2); color: var(--d); }
 

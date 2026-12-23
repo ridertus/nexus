@@ -17,7 +17,7 @@ export const nexusTools: ToolDef[] = [
   { name: 'nexus_get_dashboard', description: 'Overview: total balance, accounts, safe-to-spend, budgets, goals, upcoming bills, recent transactions.', input_schema: obj({}) },
   { name: 'nexus_get_safe_to_spend', description: 'How much the user can still spend this pay cycle, per day, and what is reserved (bills, goals, tax).', input_schema: obj({}) },
   { name: 'nexus_get_transactions', description: 'List/search transactions, newest first. Income `amount` is before withholding tax; the account received amount − withheld.', input_schema: obj({
-    from: date, to: { ...date, description: 'exclusive end date' }, text: { type: 'string', description: 'search in note/category name' },
+    from: date, to: { ...date, description: 'exclusive end date' }, text: { type: 'string', description: 'search in note, category, account and goal names; "โอน" finds transfers' },
     categoryId: { type: 'string' }, accountId: { type: 'string' }, type: { enum: ['income', 'expense', 'transfer'] },
     limit: { type: 'integer', minimum: 1, maximum: 200 },
   }) },

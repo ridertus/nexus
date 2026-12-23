@@ -473,6 +473,21 @@ test('entry preview without any spending has no runway, and a bill paid today is
   assert.deepEqual(svc.previewEntry(income), { kind: 'runway', days: null, lowData: true });
 });
 
+test('search finds notes, categories, accounts, goals and transfers', () => {
+  const { svc, pc } = setup();
+  const n = (text: string) => svc.getTransactions({ text }).length;
+  svc.addTransaction({ type: 'transfer', amount: B(50), accountId: 'acc_bank', toAccountId: 'acc_tmw' });
+  svc.addTransaction({ type: 'expense', amount: B(40), accountId: 'acc_tmw', categoryId: 'cat_transport', note: 'BTS' });
+  assert.equal(n('โอน'), 2);
+  assert.equal(n('pc'), 1);
+  assert.equal(n('bts'), 1);
+  assert.equal(n(svc.getAccounts().find(a => a.id === 'acc_tmw')!.name), 2);      // from and to
+  assert.equal(n(svc.getCategories().find(c => c.id === 'cat_food')!.name), 1);
+  svc.closeGoal(pc, fromSavings(B(25_000)));
+  assert.equal(n('pc'), 2);                                                       // the purchase too
+  assert.equal(n('ไม่มีคำนี้'), 0);
+});
+
 test('quiet days: no future days, no days with transactions, and they can be undone', () => {
   const { svc } = setup();
   rejects(svc, () => svc.markQuietDay('2026-11-21'), /future/);

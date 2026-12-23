@@ -18,7 +18,7 @@ const keyOf = (g: CategoryGroup) => g.categoryIds.join(' ');
 export function viewLedger(): string {
   return `<div class="l-top"><div class="eb" aria-hidden="true">// LEDGER</div>
     <div id="l-head"></div><div id="l-map"></div><div id="l-sort" class="l-two" role="group" aria-label="เรียงรายการ"></div>
-    <input id="q" class="l-find" type="search" placeholder="ค้นหาโน้ตหรือหมวด" aria-label="ค้นหารายการ" autocomplete="off" enterkeyhint="search" value="${esc(st.q)}">
+    <input id="q" class="l-find" type="search" placeholder="ค้นหาโน้ต หมวด บัญชี เป้าหมาย" aria-label="ค้นหารายการ" autocomplete="off" enterkeyhint="search" value="${esc(st.q)}">
     <div id="l-list"></div>${cashFlow()}</div>`;
 }
 export function afterLedger() {
