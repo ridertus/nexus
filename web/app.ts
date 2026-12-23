@@ -4,13 +4,14 @@ import type { Transaction, Category, Account, Bill, Goal } from '../src/types.js
 import { parseBaht } from '../src/money.js';
 import { defaultData } from '../src/seed.js';
 import { addMonths, cycleFor, daysBetween, parseDate, toDateStr, type DateRange } from '../src/dates.js';
+import { isEverydayExpense } from '../src/engines/ledger.js';
 import { LocalStorageStore, safeStorage } from './browser-store.js';
 import { catIcon, accIcon, ICON_CHOICES } from './icons.js';
 import { loadDemo } from './demo.js';
 import * as U from './ui.js';
 
 const { $, $$, esc, ic, baht } = U;
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.1.0';
 
 // ------------------------------------------------------------------ boot
 const storage = safeStorage();
@@ -196,7 +197,7 @@ function viewHome(): [string, string] {
   const s = svc.getSafeToSpend();
   const m = maps();
   const todayTx = svc.getTransactions({ from: today, to: nextDay(today) });
-  const todayExp = todayTx.filter(t => t.type === 'expense' && !t.billId && !t.goalId).reduce((a, t) => a + t.amount, 0);
+  const todayExp = todayTx.filter(isEverydayExpense).reduce((a, t) => a + t.amount, 0);
   const dayBudget = Math.floor((s.safeToSpend + todayExp) / s.daysLeft / 100) * 100;
   const leftToday = dayBudget - todayExp;
   const bad = s.shortfall > 0;
@@ -523,7 +524,7 @@ function viewPlan(sub = 'budget'): [string, string] {
         ${bud.lines.length ? `<div class="card rows">${bud.lines.map(l => budRow(l, elapsed)).join('')}</div>` : emptyBox('NO BUDGET', 'ยังไม่มีหมวดที่ตั้งงบ', 'แตะหมวดด้านล่างเพื่อตั้งงบต่อเดือน')}
       </div>
       ${unplanned.length ? `<div class="sec">${secH('UNPLANNED', 'ยังไม่ตั้งงบ', 'plus')}<div class="card rows">${unplanned.map(c => {
-        const sp = svc.getTransactions({ from: s.cycle.from, to: s.cycle.to, categoryId: c.id, type: 'expense' }).reduce((a, t) => a + t.amount, 0);
+        const sp = svc.getTransactions({ from: s.cycle.from, to: s.cycle.to, categoryId: c.id, type: 'expense' }).filter(t => !t.goalPurchaseId).reduce((a, t) => a + t.amount, 0);
         return `<button class="row" data-plan="${c.id}"><span class="ic">${ic(catIcon(c))}</span><span class="mid"><span class="n">${esc(c.name)}</span><span class="s">รอบนี้ใช้ไป ${baht(sp)}</span></span><span class="muted" style="font-size:13px">ตั้งงบ</span></button>`;
       }).join('')}</div></div>` : ''}
       <p class="fine" style="margin-top:12px">แถบสีส้ม = ใช้เร็วกว่าเวลาที่ผ่านไปของรอบ (ตอนนี้ผ่านไป ${Math.round(elapsed * 100)}%)</p>`;
@@ -765,7 +766,7 @@ function frequentCombos(type: Transaction['type']) {
   const since = prevDay(addDaysStr(svc.today(), -60));
   const counts = new Map<string, { n: number; t: Transaction }>();
   for (const t of svc.getTransactions({ from: since, type })) {
-    if (t.billId || t.goalId || t.type === 'transfer') continue;
+    if (t.billId || t.goalId || t.goalPurchaseId || t.type === 'transfer') continue;
     const k = `${t.categoryId}|${t.accountId}|${t.amount}|${t.note ?? ''}`;
     const c = counts.get(k); if (c) c.n++; else counts.set(k, { n: 1, t });
   }
@@ -907,7 +908,7 @@ function amountSheet(o: { title: string; initial?: number; sub?: string; extra?:
 
 function openPlan(catId: string) {
   const c = svc.getCategories(true).find(x => x.id === catId)!;
-  const avg = (() => { let sum = 0; for (let i = 1; i <= 3; i++) { const cy = cycleAt(-i); sum += svc.getTransactions({ from: cy.from, to: cy.to, categoryId: catId, type: 'expense' }).reduce((a, t) => a + t.amount, 0); } return Math.round(sum / 3); })();
+  const avg = (() => { let sum = 0; for (let i = 1; i <= 3; i++) { const cy = cycleAt(-i); sum += svc.getTransactions({ from: cy.from, to: cy.to, categoryId: catId, type: 'expense' }).filter(t => !t.goalPurchaseId).reduce((a, t) => a + t.amount, 0); } return Math.round(sum / 3); })();
   amountSheet({
     title: `งบ "${c.name}" ต่อรอบ`, initial: c.monthlyPlan, allowZero: true,
     sub: avg ? `เฉลี่ย 3 รอบที่ผ่านมา ${baht(avg)} · ใส่ 0 เพื่อยกเลิกงบ` : 'ใส่ 0 เพื่อยกเลิกงบ',

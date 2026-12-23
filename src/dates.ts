@@ -47,6 +47,12 @@ export function daysBetween(a: DateStr, b: DateStr): number {
   return Math.round((Date.UTC(pb.y, pb.m - 1, pb.d) - Date.UTC(pa.y, pa.m - 1, pa.d)) / 86_400_000);
 }
 
+/** The date `n` days after `d` (n may be negative). */
+export function addDays(d: DateStr, n: number): DateStr {
+  const p = parseDate(d);
+  return new Date(Date.UTC(p.y, p.m - 1, p.d + n)).toISOString().slice(0, 10);
+}
+
 /** Every date in [r.from, r.to) that falls on `day` of a month (clamped), optionally only in `month`. */
 export function occurrencesIn(r: DateRange, day: number, month?: number): DateStr[] {
   const out: DateStr[] = [];

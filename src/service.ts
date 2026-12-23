@@ -1,5 +1,5 @@
 // The one API everything else uses (Electron IPC, AI tools, CLI). Loads → validates → calls engines → saves.
-import type { Account, Bill, Category, DateStr, Goal, ID, NexusData, Settings, Transaction } from './types.js';
+import type { Account, Bill, Category, DateStr, Goal, GoalOutcome, ID, NexusData, Settings, Transaction } from './types.js';
 import { type Satang, assertSatang } from './money.js';
 import type { Store } from './store-types.js';
 import { migrate } from './seed.js';
@@ -7,6 +7,8 @@ import { parseDate, todayBangkok, cycleFor } from './dates.js';
 import { accountBalances, live } from './engines/ledger.js';
 import { calculateSafeToSpend, billsInCycle } from './engines/safe-to-spend.js';
 import { calculateBudgets, calculateGoals, calculateCashFlow } from './engines/budget-goals.js';
+import { calculateSavings, goalSaved } from './engines/savings.js';
+import { calculateDays } from './engines/days.js';
 import { estimateTax } from './engines/tax.js';
 import { calculateRunway } from './engines/runway.js';
 
@@ -28,6 +30,13 @@ export interface NewTransaction {
   source?: Transaction['source'];
 }
 
+export interface CloseGoalInput {
+  outcome: GoalOutcome;
+  amount?: Satang;                  // bought_*: what was actually paid
+  accountId?: ID;                   // bought_from_savings: the savings account that paid
+  categoryId?: ID;                  // bought_from_savings: expense category
+}
+
 export interface TransactionQuery {
   from?: DateStr; to?: DateStr;     // inclusive from, exclusive to
   accountId?: ID; categoryId?: ID; type?: Transaction['type'];
@@ -35,6 +44,28 @@ export interface TransactionQuery {
 }
 
 export interface Draft { id: string; createdAt: string; summary: string; transaction: NewTransaction }
+
+// Shared by the commands below; each runs inside a single commit.
+const close = (g: Goal, closed: NonNullable<Goal['closed']>) => { g.closed = closed; g.archived = true; };
+const reopen = (g: Goal) => { delete g.closed; g.archived = false; };
+const markVoided = (t: Transaction, reason?: string) => {
+  t.voided = true;
+  if (reason) t.note = `${t.note ? t.note + ' · ' : ''}[void: ${reason}]`;
+};
+
+/** `earmarked` and `closed` have rules of their own: assignSavings, closeGoal and reopenGoal. */
+function rejectManagedGoalFields(patch: object) {
+  if ('earmarked' in patch || 'closed' in patch) fail('Use assignSavings / closeGoal / reopenGoal');
+}
+
+/** Can this open goal be bought with savings? `data` must not contain the purchase yet. */
+function checkPurchase(data: NexusData, goalId: ID, t: Transaction, asOf: DateStr) {
+  const acc = data.accounts.find(a => a.id === t.accountId)!;
+  if (acc.spendable) fail(`"${acc.name}" is not a savings account`);
+  const saved = goalSaved(data, data.goals.find(g => g.id === goalId)!, asOf);
+  if (t.amount > saved + calculateSavings(data, asOf).unassigned) fail('amount is more than the savings available for this goal');
+  if (t.amount > (accountBalances(data.accounts, data.transactions, asOf).get(acc.id) ?? 0)) fail(`Not enough money in "${acc.name}"`);
+}
 
 export class NexusService {
   private _data: NexusData;
@@ -88,6 +119,8 @@ export class NexusService {
   getSafeToSpend(asOf = this.today()) { return calculateSafeToSpend(this.data, asOf); }
   getBudgets(asOf = this.today()) { return calculateBudgets(this.data, asOf); }
   getGoals(asOf = this.today()) { return calculateGoals(this.data, asOf); }
+  getSavings(asOf = this.today()) { return calculateSavings(this.data, asOf); }
+  getDays(asOf = this.today()) { return calculateDays(this.data, asOf); }
   getCashFlow(months = 6, asOf = this.today()) { return calculateCashFlow(this.data, asOf, months); }
   getRunway(asOf = this.today(), window = 30) { return calculateRunway(this.data, asOf, window); }
   getTax(year = Number(this.today().slice(0, 4))) { return estimateTax(this.data, year, this.today()); }
@@ -169,8 +202,16 @@ export class NexusService {
     const merged = { ...rest, source, ...patch } as NewTransaction;
     // allow clearing optional fields by passing null
     for (const [k, v] of Object.entries(patch)) if (v === null) delete (merged as any)[k];
-    const t = { ...this.validateTransaction(merged), id, createdAt };
-    this.commit(d => { d.transactions[d.transactions.findIndex(x => x.id === id)] = t; });
+    const t: Transaction = { ...this.validateTransaction(merged), id, createdAt };
+    if (old.goalPurchaseId) {
+      t.goalPurchaseId = old.goalPurchaseId;
+      this.checkPurchaseEdit(old, t);
+    }
+    this.commit(d => {
+      d.transactions[d.transactions.findIndex(x => x.id === id)] = t;
+      const closed = d.goals.find(g => g.closed?.purchaseTxId === id)?.closed;
+      if (closed) { closed.amount = t.amount; closed.date = t.date; }
+    });
     return structuredClone(t);
   }
 
@@ -179,8 +220,9 @@ export class NexusService {
     if (i < 0) fail(`Unknown transaction ${id}`);
     this.commit(d => {
       const t = d.transactions[i]!;
-      t.voided = true;
-      if (reason) t.note = `${t.note ? t.note + ' · ' : ''}[void: ${reason}]`;
+      markVoided(t, reason);
+      const g = d.goals.find(x => x.closed?.purchaseTxId === id);
+      if (g) reopen(g);              // the purchase never happened, so the goal is open again
     });
   }
 
@@ -188,9 +230,13 @@ export class NexusService {
   unvoidTransaction(id: ID): void {
     const i = this.data.transactions.findIndex(t => t.id === id);
     if (i < 0) fail(`Unknown transaction ${id}`);
+    const old = this.data.transactions[i]!;
+    const bought = old.voided && old.goalPurchaseId ? this.goal(old.goalPurchaseId) : undefined;
+    if (bought?.closed) fail(`Goal "${bought.name}" is already closed; reopen it first`);
     this.commit(d => {
       const t = d.transactions[i]!;
       t.voided = false;
+      if (bought) close(d.goals.find(g => g.id === bought.id)!, { outcome: 'bought_from_savings', date: t.date, amount: t.amount, purchaseTxId: t.id });
       const note = t.note?.replace(/( · )?\[void: [^\]]*\]$/, '');
       if (note) t.note = note; else delete t.note;
     });
@@ -288,7 +334,10 @@ export class NexusService {
   }
 
   // ---------------- goals ----------------
-  addGoal(g: Omit<Goal, 'id' | 'archived'>): Goal {
+  private goal(id: ID): Goal { return this.data.goals.find(g => g.id === id) ?? fail(`Unknown goal ${id}`); }
+
+  addGoal(g: Omit<Goal, 'id' | 'archived' | 'earmarked' | 'closed'>): Goal {
+    rejectManagedGoalFields(g);
     if (!g.name?.trim()) fail('name required');
     assertSatang(g.target, 'target'); assertSatang(g.monthlyContribution, 'monthlyContribution');
     if (g.target <= 0) fail('target must be > 0');
@@ -297,15 +346,106 @@ export class NexusService {
     this.commit(d => { d.goals.push(goal); });
     return { ...goal };
   }
-  updateGoal(id: ID, patch: Partial<Omit<Goal, 'id'>>): Goal {
-    if (!this.data.goals.some(g => g.id === id)) fail(`Unknown goal ${id}`);
+  updateGoal(id: ID, patch: Partial<Omit<Goal, 'id' | 'earmarked' | 'closed'>>): Goal {
+    if (this.goal(id).closed) fail('Goal is closed; reopen it first');
+    rejectManagedGoalFields(patch);
     let out!: Goal;
     this.commit(d => { const g = d.goals.find(x => x.id === id)!; Object.assign(g, patch, { id }); out = { ...g }; });
     return out;
   }
   /** Move money into a goal = transfer from a spending account into a (usually non-spendable) savings account. */
   contributeToGoal(goalId: ID, amount: Satang, fromAccountId: ID, toAccountId = 'acc_savings', date?: DateStr): Transaction {
+    if (this.goal(goalId).closed) fail('Goal is closed; reopen it first');
     return this.addTransaction({ type: 'transfer', amount, accountId: fromAccountId, toAccountId, goalId, date, note: 'goal' });
+  }
+
+  /** Give a goal some of the savings that no goal owns yet. No money moves. */
+  assignSavings(goalId: ID, amount: Satang): Goal {
+    const g = this.goal(goalId);
+    if (g.closed || g.archived) fail('Goal is not open');
+    assertSatang(amount); if (amount <= 0) fail('amount must be > 0');
+    if (amount > this.getSavings().unassigned) fail('amount is more than the unassigned savings');
+    return this.commitGoal(goalId, x => { x.earmarked = (x.earmarked ?? 0) + amount; });
+  }
+
+  /** Finish a goal. The goal, and the purchase if there is one, are saved in one commit. */
+  closeGoal(goalId: ID, input: CloseGoalInput): Goal {
+    const g = this.goal(goalId);
+    if (g.closed || g.archived) fail('Goal is not open');
+    const date = this.today();
+    const saved = goalSaved(this.data, g, date);
+    const paid = (): Satang => {
+      const amount = input.amount ?? fail('amount required');
+      assertSatang(amount); if (amount <= 0) fail('amount must be > 0');
+      return amount;
+    };
+    switch (input.outcome) {
+      case 'bought_from_savings': {
+        const amount = paid();
+        const tx = this.validateTransaction({
+          type: 'expense', amount, date, note: g.name,
+          accountId: input.accountId ?? fail('accountId required'), categoryId: input.categoryId,
+        });
+        tx.goalPurchaseId = goalId;
+        checkPurchase(this.data, goalId, tx, date);
+        return this.commitGoal(goalId, (x, d) => {
+          d.transactions.push(tx);
+          close(x, { outcome: 'bought_from_savings', date, amount, purchaseTxId: tx.id });
+        });
+      }
+      case 'bought_elsewhere': {
+        const amount = paid();
+        return this.commitGoal(goalId, x => close(x, { outcome: 'bought_elsewhere', date, amount }));
+      }
+      case 'kept':
+        if (saved < g.target) fail('Goal has not reached its target yet');
+        return this.commitGoal(goalId, x => close(x, { outcome: 'kept', date, amount: saved, held: saved }));
+      case 'dropped':
+        return this.commitGoal(goalId, x => close(x, { outcome: 'dropped', date, amount: 0 }));
+      default: return fail(`Unknown outcome: ${input.outcome}`);
+    }
+  }
+
+  /** Undo closeGoal, voiding the purchase if there was one. Also brings back a goal hidden in v3. */
+  reopenGoal(goalId: ID): Goal {
+    const g = this.goal(goalId);
+    if (!g.closed && !g.archived) fail('Goal is already open');
+    return this.commitGoal(goalId, (x, d) => {
+      const tx = d.transactions.find(t => t.id === x.closed?.purchaseTxId);
+      if (tx && !tx.voided) markVoided(tx, 'goal reopened');
+      reopen(x);
+    });
+  }
+
+  private commitGoal(id: ID, mutate: (g: Goal, d: NexusData) => void): Goal {
+    this.commit(d => mutate(d.goals.find(g => g.id === id)!, d));
+    return structuredClone(this.goal(id));
+  }
+
+  /** An edited purchase must still be a purchase, and still fit in the savings if it costs more or moves account. */
+  private checkPurchaseEdit(old: Transaction, t: Transaction) {
+    if (t.type !== 'expense' || t.goalId || t.billId) fail('A goal purchase must stay a plain expense');
+    if (t.date > this.today()) fail('A goal purchase cannot be in the future');
+    if (t.amount <= old.amount && t.accountId === old.accountId) return;
+    const before = this.snapshot();   // as if the purchase had not happened yet
+    before.transactions.find(x => x.id === old.id)!.voided = true;
+    const g = before.goals.find(x => x.id === old.goalPurchaseId);
+    if (g) reopen(g);
+    checkPurchase(before, old.goalPurchaseId!, t, this.today());
+  }
+
+  // ---------------- quiet days ----------------
+  /** Confirm that nothing was spent on a day, so it does not count as forgotten. */
+  markQuietDay(date: DateStr): void {
+    try { parseDate(date); } catch (e) { fail((e as Error).message); }
+    if (date > this.today()) fail('Cannot mark a future day');
+    if (live(this.data.transactions).some(t => t.date === date)) fail('That day already has transactions');
+    if (this.data.quietDays?.includes(date)) return;
+    this.commit(d => { d.quietDays = [...(d.quietDays ?? []), date].sort(); });
+  }
+  unmarkQuietDay(date: DateStr): void {
+    if (!this.data.quietDays?.includes(date)) return;
+    this.commit(d => { d.quietDays = d.quietDays!.filter(x => x !== date); });
   }
 
   // ---------------- settings ----------------
@@ -325,7 +465,10 @@ export class NexusService {
   replaceAll(raw: unknown): void {
     const d = migrate(raw);
     if (!Array.isArray(d.accounts) || !Array.isArray(d.transactions) || !d.settings) fail('Not a NEXUS backup file');
-    this.commit(x => { Object.assign(x, structuredClone(d)); });
+    this.commit(x => {
+      delete x.quietDays;             // optional field: an older backup does not have it, so assign would keep ours
+      Object.assign(x, structuredClone(d));
+    });
     this.drafts.clear();
   }
 
