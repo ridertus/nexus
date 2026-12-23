@@ -3,7 +3,8 @@ import type { NexusData, DateStr, ID } from '../types.js';
 import type { Satang } from '../money.js';
 import { addDays, cycleFor } from '../dates.js';
 import { isEverydayExpense, live } from './ledger.js';
-import { billsInCycle, type UpcomingBill } from './safe-to-spend.js';
+import { calculateRunway } from './runway.js';
+import { billsInCycle, calculateSafeToSpend, type UpcomingBill } from './safe-to-spend.js';
 
 export type DayState = 'logged' | 'quiet' | 'missed' | 'today' | 'future' | 'before_start';
 
@@ -13,6 +14,31 @@ export interface DaySummary {
   byCategory: Record<ID, Satang>;      // same transactions as `spent`
   billsDue: UpcomingBill[];
   state: DayState;
+}
+
+/** Full height of the daily chart: the 80th percentile of the days so far, rounded up to ฿100, at least ฿200.
+ *  One expensive day then does not flatten all the others. */
+export function dayScale(days: DaySummary[]): Satang {
+  const spent = days.filter(d => d.state === 'logged' || d.state === 'quiet' || d.state === 'today').map(d => d.spent).sort((a, b) => a - b);
+  const p80 = spent[Math.ceil(spent.length * 0.8) - 1] ?? 0;
+  return Math.max(200_00, Math.ceil(p80 / 100_00) * 100_00);
+}
+
+export interface TodaySummary {
+  spent: Satang;
+  allowance: Satang;    // regular: an even share of what was free this morning; no regular income: the daily average
+  left: Satang;         // negative = over
+}
+
+export function calculateToday(data: NexusData, asOf: DateStr): TodaySummary {
+  const spent = calculateDays(data, asOf).find(d => d.date === asOf)!.spent;
+  let allowance: Satang;
+  if (data.settings.incomeMode === 'none') allowance = calculateRunway(data, asOf).flexiblePerDay;
+  else {
+    const s = calculateSafeToSpend(data, asOf);
+    allowance = Math.floor(Math.max(0, s.available - s.reserved.total + spent) / s.daysLeft / 100) * 100; // whole baht
+  }
+  return { spent, allowance, left: allowance - spent };
 }
 
 export function calculateDays(data: NexusData, asOf: DateStr): DaySummary[] {

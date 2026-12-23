@@ -6,6 +6,7 @@ import { MemoryStore } from '../src/store.js';
 import { defaultData } from '../src/seed.js';
 import { runNexusTool } from '../src/ai-tools.js';
 import type { DateStr } from '../src/types.js';
+import { dayScale } from '../src/engines/days.js';
 
 const B = (n: number) => Math.round(n * 100);
 const TODAY = '2026-11-20';
@@ -334,6 +335,26 @@ test('days: February has 28 or 29 days, and an empty ledger has no missed days',
   assert.equal(days('2028-02-10').length, 29);
   assert.equal(days('2027-02-10').filter(d => d.state === 'before_start').length, 9);
   assert.equal(days('2027-02-10').some(d => d.state === 'missed'), false);
+});
+
+test('daily chart scale: 80th percentile rounded up to 100, at least 200', () => {
+  const svc = new NexusService(new MemoryStore(), () => '2026-11-10');
+  assert.equal(dayScale(svc.getDays()), B(200));
+  const spend = (d: number, amount: number) => svc.addTransaction({ type: 'expense', amount: B(amount), accountId: 'acc_bank', categoryId: 'cat_food', date: `2026-11-${String(d).padStart(2, '0')}` });
+  for (let d = 1; d <= 8; d++) spend(d, 210 + d);
+  spend(9, 5_000); spend(10, 6_000);
+  assert.equal(dayScale(svc.getDays()), B(300));    // the two expensive days do not set the scale
+});
+
+test('today: an even share of what was free this morning, or the average without regular income', () => {
+  const svc = new NexusService(new MemoryStore(), () => TODAY);       // 11 days left
+  svc.updateAccount('acc_bank', { openingBalance: B(11_000) });
+  svc.addTransaction({ type: 'expense', amount: B(1_100), accountId: 'acc_bank', categoryId: 'cat_food' });
+  assert.deepEqual(svc.getToday(), { spent: B(1_100), allowance: B(1_000), left: B(-100) });
+  svc.updateSettings({ monthlyTaxReserve: B(20_000) });               // nothing was free: no allowance from thin air
+  assert.deepEqual(svc.getToday(), { spent: B(1_100), allowance: 0, left: B(-1_100) });
+  svc.updateSettings({ incomeMode: 'none' });
+  assert.deepEqual(svc.getToday(), { spent: B(1_100), allowance: B(1_100), left: 0 });
 });
 
 test('quiet days: no future days, no days with transactions, and they can be undone', () => {

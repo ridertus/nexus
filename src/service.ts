@@ -8,7 +8,7 @@ import { accountBalances, live } from './engines/ledger.js';
 import { calculateSafeToSpend, billsInCycle } from './engines/safe-to-spend.js';
 import { calculateBudgets, calculateGoals, calculateCashFlow } from './engines/budget-goals.js';
 import { calculateSavings, goalInSavings, goalSaved } from './engines/savings.js';
-import { calculateDays } from './engines/days.js';
+import { calculateDays, calculateToday } from './engines/days.js';
 import { estimateTax } from './engines/tax.js';
 import { calculateRunway } from './engines/runway.js';
 
@@ -125,6 +125,7 @@ export class NexusService {
   getGoals(asOf = this.today()) { return calculateGoals(this.data, asOf); }
   getSavings(asOf = this.today()) { return calculateSavings(this.data, asOf); }
   getDays(asOf = this.today()) { return calculateDays(this.data, asOf); }
+  getToday(asOf = this.today()) { return calculateToday(this.data, asOf); }
   getCashFlow(months = 6, asOf = this.today()) { return calculateCashFlow(this.data, asOf, months); }
   getRunway(asOf = this.today(), window = 30) { return calculateRunway(this.data, asOf, window); }
   getTax(year = Number(this.today().slice(0, 4))) { return estimateTax(this.data, year, this.today()); }
