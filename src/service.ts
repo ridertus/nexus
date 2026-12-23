@@ -5,6 +5,7 @@ import type { Store } from './store-types.js';
 import { migrate } from './seed.js';
 import { parseDate, todayBangkok, cycleFor, type DateRange } from './dates.js';
 import { accountBalances, live } from './engines/ledger.js';
+import { calculateGoalPlan, suggestMonthly } from './engines/goal-plan.js';
 import { averageSpent, calculatePlanSummary } from './engines/plan.js';
 import { calculateBillRoute, calculateSafeToSpend, billsInCycle } from './engines/safe-to-spend.js';
 import { calculateBudgets, calculateGoals, calculateCashFlow } from './engines/budget-goals.js';
@@ -98,6 +99,12 @@ export class NexusService {
     for (const fn of this.listeners) fn();
   }
 
+  /** Try commands on a copy and read the result. Nothing is saved, so what a form shows is what saving will do. */
+  whatIf<T>(run: (s: NexusService) => T): T {
+    const copy = this.snapshot();
+    return run(new NexusService({ load: () => copy, save: () => {} }, this.clock));
+  }
+
   // ---------------- read ----------------
   snapshot(): NexusData { return structuredClone(this.data); }
   getSettings(): Settings { return structuredClone(this.data.settings); }
@@ -130,6 +137,8 @@ export class NexusService {
   getPlanSummary(asOf = this.today()) { return calculatePlanSummary(this.data, asOf); }
   getAverageSpent(categoryId: ID, cycles = 3) { return averageSpent(this.data, this.today(), categoryId, cycles); }
   getGoals(asOf = this.today()) { return calculateGoals(this.data, asOf); }
+  getGoalPlan(goalId: ID, asOf = this.today()) { return calculateGoalPlan(this.data, asOf, this.goal(goalId)); }
+  getSuggestedMonthly(left: Satang, targetDate?: DateStr) { return suggestMonthly(left, this.today(), targetDate); }
   getSavings(asOf = this.today()) { return calculateSavings(this.data, asOf); }
   getDays(asOf = this.today(), cycle?: DateRange) { return calculateDays(this.data, asOf, cycle); }
   getToday(asOf = this.today()) { return calculateToday(this.data, asOf); }
@@ -360,13 +369,16 @@ export class NexusService {
   // ---------------- goals ----------------
   private goal(id: ID): Goal { return this.data.goals.find(g => g.id === id) ?? fail(`Unknown goal ${id}`); }
 
-  addGoal(g: Omit<Goal, 'id' | 'archived' | 'earmarked' | 'closed'>): Goal {
+  /** `startWith`: unassigned savings that belong to the goal from the start. */
+  addGoal(g: Omit<Goal, 'id' | 'archived' | 'earmarked' | 'closed'>, startWith: Satang = 0): Goal {
     rejectManagedGoalFields(g);
+    assertSatang(startWith, 'startWith'); if (startWith < 0) fail('startWith must be >= 0');
+    if (startWith > this.getSavings().unassigned) fail('startWith is more than the unassigned savings');
     if (!g.name?.trim()) fail('name required');
     assertSatang(g.target, 'target'); assertSatang(g.monthlyContribution, 'monthlyContribution');
     if (g.target <= 0) fail('target must be > 0');
     if (g.targetDate) parseDate(g.targetDate);
-    const goal: Goal = { ...g, name: g.name.trim(), id: newId('goal'), archived: false };
+    const goal: Goal = { ...g, name: g.name.trim(), id: newId('goal'), archived: false, ...(startWith ? { earmarked: startWith } : {}) };
     this.commit(d => { d.goals.push(goal); });
     return { ...goal };
   }
@@ -389,6 +401,15 @@ export class NexusService {
     assertSatang(amount); if (amount <= 0) fail('amount must be > 0');
     if (amount > this.getSavings().unassigned) fail('amount is more than the unassigned savings');
     return this.commitGoal(goalId, x => { x.earmarked = (x.earmarked ?? 0) + amount; });
+  }
+
+  /** Undo assignSavings: the money is unassigned again. */
+  unassignSavings(goalId: ID, amount: Satang): Goal {
+    const g = this.goal(goalId);
+    if (g.closed || g.archived) fail('Goal is not open');
+    assertSatang(amount); if (amount <= 0) fail('amount must be > 0');
+    if (amount > (g.earmarked ?? 0)) fail('amount is more than the savings assigned to this goal');
+    return this.commitGoal(goalId, x => { const left = x.earmarked! - amount; if (left) x.earmarked = left; else delete x.earmarked; });
   }
 
   /** Finish a goal. The goal, and the purchase if there is one, are saved in one commit. */

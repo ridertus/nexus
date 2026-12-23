@@ -336,6 +336,51 @@ test('bill route: overdue bills come before today and the route ends at safe-to-
   assert.equal(svc.getSafeToSpend().shortfall, B(268));
 });
 
+test('goal plan: suggested saving reaches the date, and the chart leaves room to move', () => {
+  const svc = new NexusService(new MemoryStore(), () => '2026-07-31');
+  svc.updateAccount('acc_savings', { openingBalance: B(10_000) });
+  for (const [date, months] of [['2026-10-31', 3], ['2026-11-30', 4], ['2027-02-28', 7], ['2027-07-30', 11], ['2026-08-15', 1]] as const) {
+    const m = svc.getSuggestedMonthly(B(20_000), date);
+    assert.equal(m, Math.ceil(20_000 / months / 100) * B(100), date);
+    const id = svc.addGoal({ name: date, target: B(20_000), monthlyContribution: m, targetDate: date }).id;
+    const g = svc.getGoals().find(x => x.goalId === id)!;
+    assert.equal(g.status === 'behind', date === '2026-08-15', date);        // under a month away: no monthly saving is in time
+    assert.ok(svc.getGoalPlan(id).max >= m && svc.getGoalPlan(id).span >= months);
+  }
+  assert.equal(svc.getSuggestedMonthly(0), 0);
+  const free = svc.addGoal({ name: 'No date', target: B(12_000), monthlyContribution: 0 }).id;
+  assert.deepEqual(svc.getGoalPlan(free), { left: B(12_000), months: null, deadline: null, suggested: B(500), span: 36, max: B(1_500) });
+  svc.updateGoal(free, { target: B(1_000) });
+  svc.assignSavings(free, B(1_000));
+  assert.equal(svc.getGoalPlan(free).months, 0);
+});
+
+test('a goal can start with unassigned savings, in one save; assigning can be undone', () => {
+  const { svc, trip, saves } = setup();                                       // 17,000 unassigned
+  rejects(svc, () => svc.addGoal({ name: 'X', target: B(20_000), monthlyContribution: 0 }, B(17_001)), /unassigned/);
+  const n = saves(), id = svc.addGoal({ name: 'X', target: B(20_000), monthlyContribution: 0 }, B(7_000)).id;
+  assert.equal(saves(), n + 1);
+  assert.deepEqual([svc.getSavings().unassigned, svc.getGoals().find(g => g.goalId === id)!.saved], [B(10_000), B(7_000)]);
+  const before = svc.snapshot();
+  svc.assignSavings(trip, B(2_000));
+  svc.unassignSavings(trip, B(2_000));
+  assert.deepEqual(svc.snapshot(), before);
+  rejects(svc, () => svc.unassignSavings(trip, B(5_001)), /more than/);
+  svc.unassignSavings(id, B(7_000));
+  assert.equal('earmarked' in goalOf(svc, id), false);
+});
+
+test('whatIf shows exactly what closing a goal does, and saves nothing', () => {
+  for (const input of [fromSavings(B(29_000)), { outcome: 'bought_elsewhere', amount: B(31_000) }, { outcome: 'kept' }, { outcome: 'dropped' }] as CloseGoalInput[]) {
+    const { svc, pc } = setup();
+    const before = svc.snapshot();
+    const seen = svc.whatIf(s => { s.closeGoal(pc, input); return numbers(s); });
+    assert.deepEqual(svc.snapshot(), before);
+    svc.closeGoal(pc, input);
+    assert.deepEqual(numbers(svc), seen);
+  }
+});
+
 test('AI tools report the projection in baht', async () => {
   const svc = new NexusService(new MemoryStore(), () => '2026-11-10');
   svc.setPlans({ cat_food: B(6_000) });

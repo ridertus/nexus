@@ -2,7 +2,7 @@ import type { NexusData, DateStr, ID } from '../types.js';
 import { type Satang, sum } from '../money.js';
 import { addMonths, cycleFor, daysBetween, inRange, parseDate, toDateStr, type DateRange } from '../dates.js';
 import { live, totals } from './ledger.js';
-import { goalSaved } from './savings.js';
+import { goalInSavings, goalSaved } from './savings.js';
 
 // ---------- Budgets (monthly plan per expense category) ----------
 export interface BudgetLine { categoryId: ID; name: string; plan: Satang; spent: Satang; remaining: Satang; percentUsed: number; over: boolean;
@@ -55,6 +55,7 @@ export function calculateBudgets(data: NexusData, asOf: DateStr): BudgetResult {
 // ---------- Goals ----------
 export interface GoalProgress {
   goalId: ID; name: string; target: Satang; saved: Satang; percent: number;
+  inSavings: Satang;               // the part of `saved` that is in savings accounts
   status: 'done' | 'ahead' | 'on_track' | 'behind' | 'no_plan';
   projectedDate?: DateStr;
   neededPerMonth?: Satang;          // to hit targetDate from here
@@ -65,7 +66,7 @@ export function calculateGoals(data: NexusData, asOf: DateStr): GoalProgress[] {
     const saved = goalSaved(data, g, asOf);
     const left = Math.max(0, g.target - saved);
     const percent = g.target > 0 ? Math.min(100, Math.round((saved / g.target) * 1000) / 10) : 100;
-    const base = { goalId: g.id, name: g.name, target: g.target, saved, percent };
+    const base = { goalId: g.id, name: g.name, target: g.target, saved, percent, inSavings: goalInSavings(data, g, asOf) };
     if (left === 0) return { ...base, status: 'done' as const };
 
     let projectedDate: DateStr | undefined;

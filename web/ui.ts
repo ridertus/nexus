@@ -136,7 +136,7 @@ let current: { el: HTMLElement; scrim: HTMLElement; onClose?: () => void; prevFo
 export interface SheetOpts { title?: string; head?: string; body: string; foot?: string; keypad?: string; cls?: string; onClose?: () => void; label?: string }
 export function openSheet(o: SheetOpts): HTMLElement {
   closeSheet(true);
-  if (o.keypad) $('#toast')?.classList.remove('on');   // it would cover the keys
+  if (o.keypad || o.foot) $('#toast')?.classList.remove('on');   // it would cover the keys or the buttons
   const scrim = document.createElement('div');
   scrim.className = 'scrim';
   const el = document.createElement('div');

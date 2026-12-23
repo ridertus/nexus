@@ -44,7 +44,7 @@ const toBaht = (v: unknown): unknown => {
   return v;
 };
 const SATANG_KEYS = new Set(['amount', 'balance', 'openingBalance', 'totalBalance', 'available', 'bills', 'goals', 'tax', 'total',
-  'safeToSpend', 'perDay', 'shortfall', 'plan', 'spent', 'remaining', 'projectedRemaining', 'unplannedSpent', 'monthlyPlan', 'target', 'saved',
+  'safeToSpend', 'perDay', 'shortfall', 'plan', 'spent', 'remaining', 'projectedRemaining', 'unplannedSpent', 'monthlyPlan', 'target', 'saved', 'inSavings',
   'neededPerMonth', 'monthlyContribution', 'income', 'expense', 'net', 'withheld', 'totalGross', 'salaryExpense', 'bizExpense',
   'allowances', 'netIncome', 'progressiveTax', 'altMinTax', 'from', 'to', 'monthlyTaxReserve']);
 // note: 'from'/'to' are satang only inside tax bands; date strings pass through untouched because they are not numbers.

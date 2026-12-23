@@ -10,6 +10,7 @@ import { openEditTx, openQuickAdd } from './views/entry.js';
 import { amountDisplay, bindKeypad, evalExpr, keypadHtml } from './keypad.js';
 import { afterBudget, planAction, planTop, viewBudget, type Plan } from './views/plan.js';
 import { afterBills, viewBills } from './views/bills.js';
+import { afterGoals, goalAction, goalForm, viewGoals } from './views/goals.js';
 import { afterHome, homeAction, viewHome } from './views/home.js';
 import { catIcon, accIcon, ICON_CHOICES } from './icons.js';
 import { loadDemo } from './demo.js';
@@ -124,30 +125,6 @@ function moduleHeader(o: { crumb: string; th: string; en: string; counter?: stri
   </header>`;
 }
 
-const GOAL_STATUS: Record<string, { en: string; th: string; cls: 'pos' | 'warn' | '' }> = {
-  done: { en: 'DONE', th: 'สำเร็จ', cls: 'pos' },
-  ahead: { en: 'AHEAD', th: 'เร็วกว่าแผน', cls: 'pos' },
-  on_track: { en: 'ON TRACK', th: 'ตามแผน', cls: 'pos' },
-  behind: { en: 'BEHIND', th: 'ช้ากว่าแผน', cls: 'warn' },
-  no_plan: { en: 'NO PLAN', th: 'ยังไม่ตั้งยอดออม', cls: '' },
-};
-/** Goal card (spec 4.6): L corner, name + saved / target, 4px bar, mono ETA from calculateGoals. `full` adds Plan's details. */
-function goalCard(g: ReturnType<typeof svc.getGoals>[number], full = false) {
-  const raw = svc.snapshot().goals.find(x => x.id === g.goalId)!;
-  const st = GOAL_STATUS[g.status]!;
-  const eta = g.status === 'done' ? 'DONE' : g.projectedDate ? `ETA · ${U.dMed(g.projectedDate)}` : 'ETA · —';
-  const inner = `<i class="gc-l" aria-hidden="true"></i>
-    <div class="gc-top"><span class="gc-n">${esc(g.name)}</span><span class="gc-v">${numCur(g.saved)}<span class="gc-t"> / ${baht(g.target)}</span></span></div>
-    <div class="gc-bar" role="img" aria-label="ออมแล้ว ${g.percent}%"><i style="width:${g.percent}%"></i></div>
-    <div class="gc-eta"><span>${eta}${raw.monthlyContribution && g.status !== 'done' ? ` ถ้าเก็บเดือนละ ${baht(raw.monthlyContribution)}` : ''}</span><span>${g.percent}% · ${st.th}</span></div>`;
-  if (!full) return `<a class="goalc" href="#plan-goals">${inner}</a>`;
-  return `<div class="goalc">${inner}
-    ${st.cls ? `<span class="schip ${st.cls} gc-chip" aria-hidden="true">${st.en}</span>` : ''}
-    ${g.neededPerMonth && g.status === 'behind' ? `<div class="gc-eta"><span class="warn">ต้องออมเดือนละ ${baht(g.neededPerMonth)} ถึงจะทัน ${U.dMed(raw.targetDate!)}</span></div>` : ''}
-    <div class="acts"><button class="btn primary sm" data-contrib="${g.goalId}" style="flex:1">${ic('plus')}ออมเพิ่ม</button><button class="btn sm" data-goal="${g.goalId}">แก้ไข</button></div>
-  </div>`;
-}
-
 // ------------------------------------------------------------------ PLAN
 function viewPlan(sub = 'budget'): [string, string] {
   const tab = ['budget', 'bills', 'goals'].includes(sub) ? sub : 'budget';
@@ -157,12 +134,7 @@ function viewPlan(sub = 'budget'): [string, string] {
   } else if (tab === 'bills') {
     body = viewBills();
   } else {
-    const gs = svc.getGoals();
-    body = `
-      <div class="sec" style="margin-top:16px"><div class="goals-grid">${gs.map(g => goalCard(g, true)).join('')}</div>
-      ${gs.length ? '' : emptyBox('NO GOALS', 'ยังไม่มีเป้าหมาย', 'เช่น เงินสำรองฉุกเฉิน 3–6 เดือนของค่าใช้จ่าย')}
-      <button class="btn block" data-act="new-goal" style="margin-top:10px">${ic('plus')}เพิ่มเป้าหมาย</button>
-      <p class="fine" style="margin-top:10px">"ออมเพิ่ม" = โอนจากบัญชีใช้จ่ายไปบัญชีเงินออม · ยอดออมรายเดือนถูกกันไว้ใน "ใช้ได้" จนกว่าจะโอนจริง</p></div>`;
+    body = viewGoals();
   }
   return [planTop(tab as Plan), body];
 }
@@ -348,23 +320,6 @@ function payBill(id: string) {
   U.toast(`จ่าย ${b.name} ${baht(b.amount)}`, { undo: () => { if (tryDo(() => svc.voidTransaction(t.id, 'undo'))) render(); } });
 }
 
-function contribute(goalId: string) {
-  const g = svc.snapshot().goals.find(x => x.id === goalId)!;
-  const accs = svc.getAccounts();
-  const from = accs.find(a => a.id === prefs.lastAccount && a.spendable) ?? accs.find(a => a.spendable)!;
-  const to = accs.find(a => !a.spendable) ?? accs.find(a => a.id !== from.id)!;
-  let fromId = from.id, toId = to.id;
-  amountSheet({
-    title: `ออมเพิ่ม · ${g.name}`, initial: g.monthlyContribution,
-    extra: `<div class="qa-lab"><span>จาก</span></div><div class="chips" id="c-from">${accs.map(a => `<button class="chip" data-f="${a.id}" aria-pressed="${a.id === fromId}">${esc(a.name)}</button>`).join('')}</div>
-      <div class="qa-lab"><span>ไปเก็บที่</span></div><div class="chips" id="c-to">${accs.map(a => `<button class="chip" data-t="${a.id}" aria-pressed="${a.id === toId}">${esc(a.name)}</button>`).join('')}</div>`,
-    onSave: v => { const t = guard(() => svc.contributeToGoal(goalId, v, fromId, toId)); if (t) { U.closeSheet(); U.buzz(15); render(); U.toast(`ออม ${baht(v)} → ${g.name}`, { undo: () => { svc.voidTransaction(t.id, 'undo'); render(); } }); } },
-  });
-  const el = U.sheetEl()!;
-  el.querySelectorAll<HTMLButtonElement>('[data-f]').forEach(b => b.addEventListener('click', () => { fromId = b.dataset.f!; el.querySelectorAll('[data-f]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); }));
-  el.querySelectorAll<HTMLButtonElement>('[data-t]').forEach(b => b.addEventListener('click', () => { toId = b.dataset.t!; el.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); }));
-}
-
 // ------------------------------------------------------------------ FORMS
 const num = (v: string) => { const s = v.trim(); return s ? parseBaht(s) : 0; };
 const opt = (v: string, l: string, sel: boolean) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
@@ -402,20 +357,6 @@ function billForm(b?: Bill) {
     });
   const sync = () => { const y = val(el.querySelector('form')!, 'cadence') === 'yearly'; (el.querySelector('[name=month]') as HTMLSelectElement).disabled = !y; };
   el.querySelector('[name=cadence]')!.addEventListener('change', sync); sync();
-}
-
-function goalForm(g?: Goal) {
-  formSheet(g ? 'แก้ไขเป้าหมาย' : 'เพิ่มเป้าหมาย', `
-    <label class="field"><span>ชื่อเป้าหมาย</span><input name="name" value="${esc(g?.name ?? '')}" placeholder="เช่น เงินสำรองฉุกเฉิน" maxlength="40"></label>
-    <div class="field-row"><label class="field"><span>ยอดเป้าหมาย (บาท)</span><input name="target" inputmode="decimal" value="${g ? g.target / 100 : ''}"></label>
-    <label class="field"><span>ออมต่อเดือน (บาท)</span><input name="monthly" inputmode="decimal" value="${g ? g.monthlyContribution / 100 : ''}"></label></div>
-    <label class="field"><span>อยากถึงภายใน (ไม่บังคับ)</span><input name="date" type="date" value="${g?.targetDate ?? ''}"></label>
-    ${g ? `<label class="check"><input type="checkbox" name="arch">ซ่อนเป้าหมายนี้ (เก็บประวัติไว้)</label>` : ''}`,
-    f => {
-      const d = { name: val(f, 'name').trim(), target: num(val(f, 'target')), monthlyContribution: num(val(f, 'monthly')), targetDate: val(f, 'date') || undefined };
-      if (!d.name) throw new Error('ใส่ชื่อเป้าหมาย');
-      if (g) svc.updateGoal(g.id, { ...d, archived: checked(f, 'arch') }); else svc.addGoal(d);
-    });
 }
 
 function accountForm(a?: Account & { balance: number }) {
@@ -668,7 +609,7 @@ function showBootLog() {
 function afterRender(r: Route) {
   afterHome();
   if (r.page === 'ledger') afterLedger();
-  if (r.page === 'plan') { afterBudget(); afterBills(); }
+  if (r.page === 'plan') { afterBudget(); afterBills(); afterGoals(); }
   if (r.page === 'more' && r.sub === 'settings') {
     $('#set-cycle')?.addEventListener('change', e => { if (tryDo(() => svc.updateSettings({ cycleStartDay: Number((e.target as HTMLSelectElement).value) }))) U.toast('บันทึกแล้ว'); });
     $('#set-taxres')?.addEventListener('change', e => { const v = (e.target as HTMLInputElement).value; if (tryDo(() => svc.updateSettings({ monthlyTaxReserve: v.trim() ? parseBaht(v) : 0 }))) U.toast('บันทึกแล้ว'); });
@@ -681,7 +622,7 @@ function afterRender(r: Route) {
 }
 
 document.addEventListener('click', e => {
-  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-h],[data-tx],[data-pay],[data-plan],[data-bill],[data-goal],[data-contrib],[data-acc],[data-cat],[data-cattab],[data-l],[data-p],[data-href],[data-taxyear],[data-taxbasis],[data-allow],[data-setreserve],[data-income]');
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-h],[data-tx],[data-pay],[data-plan],[data-bill],[data-g],[data-acc],[data-cat],[data-cattab],[data-l],[data-p],[data-href],[data-taxyear],[data-taxbasis],[data-allow],[data-setreserve],[data-income]');
   if (!t || t.closest('.sheet') && !t.matches('[data-href]')) return;
   const d = t.dataset;
   if (d.act) {
@@ -706,8 +647,7 @@ document.addEventListener('click', e => {
   if (d.pay) return payBill(d.pay);
   if (d.plan) return openPlan(d.plan);
   if (d.bill) return billForm(svc.getBills().find(b => b.id === d.bill));
-  if (d.goal) return goalForm(svc.snapshot().goals.find(g => g.id === d.goal));
-  if (d.contrib) return contribute(d.contrib);
+  if (d.g) return goalAction(d, () => openQuickAdd({ type: 'transfer' }));
   if (d.acc) return accountForm(svc.getAccounts(true).find(a => a.id === d.acc));
   if (d.cat) return categoryForm(svc.getCategories(true).find(c => c.id === d.cat));
   if (d.allow !== undefined) return allowanceForm(Number(d.allow));
