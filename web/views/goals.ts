@@ -150,7 +150,8 @@ function form(o: { title: string; ok: string; body: string; update: (el: HTMLEle
   const ok = $<HTMLButtonElement>('[data-ok]', el)!, body = $('.sheet-b', el)!;
   const run = () => { let why = ''; U.keepFocus(body, () => { why = o.update(el); }); ok.disabled = !!why; $('.p-why', el)!.textContent = why; };
   el.addEventListener('input', run);
-  el.addEventListener('change', run);
+  // not for text: its change comes when it loses focus, and redrawing then takes the tapped option away before the click
+  el.addEventListener('change', e => { if ((e.target as HTMLElement).matches('select,input[type=date]')) run(); });
   body.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (b) { o.click?.(b, el); run(); } });
   el.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') (e.target as HTMLElement).blur(); });
   ok.addEventListener('click', () => { if (o.save()) { U.closeSheet(); U.buzz(15); env.render(); scrollTo(0, 0); } });

@@ -69,9 +69,8 @@ export function openQuickAdd(init: Partial<Entry> = {}) {
   settle(e);
   window.visualViewport?.addEventListener('resize', fit);
   bindKeypad(el, () => e!.expr, s => { e!.expr = s; drawTop(); }, save);
-  // keep the keyboard, and so the layout, in place while save is being tapped
-  $('[data-k="ok"]', el)!.addEventListener('pointerdown', ev => ev.preventDefault());
-  $('[data-k="ok"]', el)!.addEventListener('mousedown', ev => ev.preventDefault());
+  // Leaving a text field brings the number pad back and moves everything. Keep the focus until the tap is over, or it misses its button.
+  el.addEventListener('mousedown', ev => { if (!(ev.target as HTMLElement).matches('input[type=text]')) ev.preventDefault(); });
   const typing = (on: boolean) => (ev: Event) => el.classList.toggle('typing', on && (ev.target as HTMLElement).matches('input[type=text]'));
   el.addEventListener('focusin', typing(true));
   el.addEventListener('focusout', typing(false));
@@ -113,6 +112,8 @@ function pick(target: HTMLElement) {
     settle(e);
   }
   U.buzz(5);
+  const typed = document.activeElement;
+  if (typed instanceof HTMLInputElement && typed.type === 'text') typed.blur();
   draw();
 }
 
