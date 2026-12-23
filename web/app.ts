@@ -1,6 +1,7 @@
 // NEXUS PWA: shell, routes and events. Pages are in views/. Engine = ../src (same code and tests as the CLI).
 import { parseDate } from '../src/dates.js';
 import { APP_VERSION, bkkTime, cycleAt, env, firstRun, keepStorage, prefs, prevDay, store, svc } from './core.js';
+import { watchKeyboard } from './keyboard.js';
 import { drawTopo } from './topo.js';
 import { accountActions, viewAccounts, viewCategories } from './views/accounts.js';
 import { afterBackup, backupActions, viewBackup } from './views/backup.js';
@@ -22,6 +23,7 @@ import * as U from './ui.js';
 const { $, $$, ic } = U;
 U.applyAccent(prefs);
 U.setHaptics(prefs.haptics);
+watchKeyboard();
 
 type Route = { page: string; sub?: string };
 

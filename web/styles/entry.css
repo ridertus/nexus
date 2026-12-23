@@ -11,7 +11,7 @@
 .keypad .save:focus-visible { outline: 2px solid var(--on-a); outline-offset: -5px; }
 .keypad .save[disabled] { background: var(--c2); color: var(--d); }
 
-.sheet.entry { top: 0; height: 100dvh; max-height: none; background: var(--bg); padding-top: env(safe-area-inset-top, 0px); }
+.sheet.entry { top: var(--vt); max-height: none; background: var(--bg); padding-top: var(--safe-t); }
 .entry::before, .entry .grab { display: none; }
 .entry .sheet-h { padding: 0; gap: 0; border-color: var(--l); }
 .entry .sheet-h .icon-btn { width: 56px; height: 52px; margin-left: auto; }
@@ -70,4 +70,4 @@
 @media (max-width: 370px) { .e-acc .bt { padding: 2px; font-size: 13px; } }
 @media (max-height: 760px) { .e-top { min-height: 84px; } #e-amt span { font-size: min(64px, calc(100cqw / var(--n))); } .entry .keypad button { height: 50px; } .e-cat button { min-height: 52px; } }
 @media (max-height: 620px) { .entry .keypad button { height: 44px; } }
-@media (min-width: 900px) { .sheet.entry { top: 50%; height: min(92dvh, 760px); border: 1px solid var(--l2); } }
+@media (min-width: 900px) { .sheet.entry { top: calc(50% + (var(--vt) - var(--kb)) / 2); height: min((100dvh - var(--vt) - var(--kb)) * .92, 760px); border: 1px solid var(--l2); } }

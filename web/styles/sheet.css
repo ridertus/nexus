@@ -1,7 +1,7 @@
 /* Bottom sheets (a dialog on wide screens), and the form parts inside them */
 .scrim { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .55); opacity: 0; transition: opacity .18s; }
 .scrim.on { opacity: 1; }
-.sheet { position: fixed; z-index: 51; inset: auto 0 0; display: flex; flex-direction: column; max-height: 94dvh; padding-bottom: var(--safe-b); background: var(--c); transform: translateY(100%); transition: transform .22s cubic-bezier(.2, .8, .2, 1); overscroll-behavior: contain; }
+.sheet { position: fixed; z-index: 51; inset: auto 0 var(--kb); display: flex; flex-direction: column; max-height: min(94dvh, 100dvh - var(--safe-t) - 8px - var(--vt) - var(--kb)); padding: 0 var(--safe-r) var(--safe-b) var(--safe-l); background: var(--c); transform: translateY(100%); transition: transform .22s cubic-bezier(.2, .8, .2, 1); overscroll-behavior: contain; }
 .sheet.on { transform: none; }
 .sheet:focus { outline: none; }
 .sheet::before { content: ''; position: absolute; z-index: 1; left: 0; top: 0; width: 36px; height: 3px; background: var(--a); }
@@ -15,12 +15,13 @@
 .sheet-f > .bt { flex: 1; }
 .sheet-f .bt[disabled] { background: var(--c2); border-color: var(--c2); color: var(--d); cursor: default; }
 @media (min-width: 900px) {
-  .sheet { inset: 50% auto auto 50%; width: 460px; max-height: 92dvh; transform: translate(-50%, -46%); opacity: 0; pointer-events: none; transition: .18s; box-shadow: 0 24px 60px rgba(0, 0, 0, .4); }
+  .sheet { inset: calc(50% + (var(--vt) - var(--kb)) / 2) auto auto 50%; width: 460px; max-height: calc((100dvh - var(--vt) - var(--kb)) * .92); transform: translate(-50%, -46%); opacity: 0; pointer-events: none; transition: .18s; box-shadow: 0 24px 60px rgba(0, 0, 0, .4); }
   .sheet.on { transform: translate(-50%, -50%); opacity: 1; pointer-events: auto; }
   .grab { display: none; }
 }
 
 /* form parts */
+.sheet input, .onb input { scroll-margin: 36px 0 16px; }      /* the label above comes along */
 .p-why { flex: 1 1 100%; font-size: 14px; text-align: center; color: var(--w); }
 .p-why:empty { display: none; }
 .fd { display: block; margin-top: 16px; }

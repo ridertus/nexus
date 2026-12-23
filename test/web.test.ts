@@ -6,6 +6,7 @@ import { NexusService } from '../src/service.js';
 import { LocalStorageStore } from '../web/browser-store.js';
 import fs from 'node:fs';
 import { ACCENTS } from '../web/accents.js';
+import { covered } from '../web/keyboard.js';
 
 const css = fs.readFileSync(new URL('../web/styles/base.css', import.meta.url), 'utf8');
 const token = (name: string) => new RegExp(`--${name}: (#[0-9a-f]{6})`).exec(css)![1]!;
@@ -54,4 +55,23 @@ test('data that cannot be opened is never written over without asking', () => {
   const first = new LocalStorageStore(memory().ls);
   first.load();
   assert.equal(first.unreadable, null, 'a first run is not damaged data');
+});
+
+// ---------------- on-screen keyboard ----------------
+test('the keyboard takes its space once, however the browser reports it', () => {
+  const v = (o: object) => covered({ inner: 844, rest: 844, top: 0, height: 844, scale: 1, key: 0, ...o });
+  assert.equal(v({}), 0, 'closed');
+  assert.equal(v({ height: 544 }), 300, 'only the visual viewport shrinks');
+  assert.equal(v({ height: 544, top: 120 }), 180, 'and the view has moved down');
+  assert.equal(v({ key: 300 }), 300, 'nothing shrinks, only the VirtualKeyboard API knows');
+  assert.equal(v({ height: 544, key: 300 }), 300, 'both report it');
+  assert.equal(v({ inner: 544, height: 544 }), 0, 'the page itself shrinks');
+  assert.equal(v({ inner: 544, height: 544, key: 300 }), 0, 'the page shrinks and the API reports it too');
+  assert.equal(v({ height: 788 }), 0, 'a browser bar is not a keyboard');
+  assert.equal(v({ height: 422, scale: 2 }), 0, 'nor is zooming in');
+});
+
+test('installed app: full screen, with the same address as before', () => {
+  const m = JSON.parse(fs.readFileSync(new URL('../web/manifest.webmanifest', import.meta.url), 'utf8'));
+  assert.deepEqual([m.display, m.start_url, m.scope], ['fullscreen', './', './']);
 });

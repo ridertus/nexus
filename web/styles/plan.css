@@ -106,6 +106,7 @@
 .p-out { margin-top: 18px; padding: 14px; background: var(--c2); }
 .p-out:empty { display: none; }
 .sheet-f .p-out { flex: 1 1 100%; max-height: 38dvh; overflow-y: auto; margin: 0; padding: 0 0 4px; background: none; }
+.kb .sheet-f .p-out { max-height: 78px; }
 .p-out p { font-size: 15px; color: var(--d); }
 .p-out > strong { display: block; font-size: 32px; line-height: 1.1; }
 .p-out p b { color: var(--t); }

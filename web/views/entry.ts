@@ -51,23 +51,15 @@ function settle(x: Entry) {
 export function openQuickAdd(init: Partial<Entry> = {}) {
   const accs = svc.getAccounts();
   const def = accs.find(a => a.id === prefs.lastAccount && a.spendable) ?? accs.find(a => a.spendable) ?? accs[0]!;
-  const fit = () => {                       // the on-screen keyboard must not cover the save button
-    const v = window.visualViewport;
-    const typing = !!v && matchMedia('(max-width: 899px)').matches && innerHeight - v.height > 80;
-    el.style.height = typing ? `${v!.height}px` : '';
-    el.style.top = typing ? `${v!.offsetTop}px` : '';
-    if (el.classList.contains('typing')) document.activeElement?.scrollIntoView({ block: 'nearest' });
-  };
   const el = U.openSheet({
     label: init.editId ? 'แก้ไขรายการ' : 'จดรายการ', cls: 'entry',
     head: `<div class="e-type" role="group" aria-label="ประเภทรายการ">${(['expense', 'income', 'transfer'] as const).map(t => `<button data-e-type="${t}">${{ expense: 'จ่าย', income: 'รับ', transfer: 'โอน' }[t]}</button>`).join('')}</div>`,
     body: '<div class="e-top"><p id="e-cap" hidden>ยอดเต็มก่อนหักภาษี</p><div id="e-amt" aria-live="polite"></div><p id="e-pre" aria-live="polite"></p></div><div id="e-mid"></div>',
     keypad: keypadHtml('บันทึก'),
-    onClose: () => { e = null; window.visualViewport?.removeEventListener('resize', fit); },
+    onClose: () => { e = null; },
   });
   e = { type: 'expense', expr: '', accountId: def.id, note: '', withheld: '', date: svc.today(), ...init };
   settle(e);
-  window.visualViewport?.addEventListener('resize', fit);
   bindKeypad(el, () => e!.expr, s => { e!.expr = s; drawTop(); }, save);
   // Leaving a text field brings the number pad back and moves everything. Keep the focus until the tap is over, or it misses its button.
   el.addEventListener('mousedown', ev => { if (!(ev.target as HTMLElement).matches('input[type=text]')) ev.preventDefault(); });
