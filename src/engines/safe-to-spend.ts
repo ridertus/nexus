@@ -60,3 +60,33 @@ export function calculateSafeToSpend(data: NexusData, asOf: DateStr): SafeToSpen
     unpaidBills,
   };
 }
+
+export interface BillStop extends UpcomingBill {
+  overdue: boolean;
+  /** Spendable money left once this bill and every unpaid one before it are paid. Unpaid bills only. */
+  after?: Satang;
+}
+export interface BillRoute {
+  asOf: DateStr;
+  cycle: DateRange;
+  past: BillStop[];                 // due before today: paid, or overdue
+  next: BillStop[];                 // due today or later
+  available: Satang;                // spendable money now
+  overdue: Satang;
+  goalsAndTax: Satang;              // set aside after the last bill
+  end: Satang;                      // left at the end of the cycle; negative = short
+}
+/** The bills of this cycle in order, with the money left after each. Ends at the same figure as safe-to-spend. */
+export function calculateBillRoute(data: NexusData, asOf: DateStr): BillRoute {
+  const s = calculateSafeToSpend(data, asOf);
+  let left = s.available;
+  const stops = billsInCycle(data.bills, data, s.cycle).map((b): BillStop =>
+    ({ ...b, overdue: !b.paid && b.due < asOf, ...(b.paid ? {} : { after: left -= b.amount }) }));
+  return {
+    asOf, cycle: s.cycle, available: s.available,
+    past: stops.filter(b => b.due < asOf), next: stops.filter(b => b.due >= asOf),
+    overdue: sum(stops.filter(b => b.overdue).map(b => b.amount)),
+    goalsAndTax: s.reserved.goals + s.reserved.tax,
+    end: s.available - s.reserved.total,
+  };
+}

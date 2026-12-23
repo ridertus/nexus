@@ -5,7 +5,7 @@ export { NexusService, NexusError, ClosedGoalError, type NewTransaction, type Tr
 export { JsonFileStore, MemoryStore, type Store } from './store.js';
 export { defaultData, SCHEMA_VERSION } from './seed.js';
 export { groupCategories, summarize, type CategoryGroup, type CategoryTotal, type LedgerSummary } from './engines/ledger.js';
-export { calculateSafeToSpend, type SafeToSpendResult } from './engines/safe-to-spend.js';
+export { calculateBillRoute, calculateSafeToSpend, type BillRoute, type BillStop, type SafeToSpendResult } from './engines/safe-to-spend.js';
 export { calculateBudgets, calculateGoals, calculateCashFlow } from './engines/budget-goals.js';
 export { averageSpent, billsPerMonth, calculatePlanSummary, type PlanSummary } from './engines/plan.js';
 export { calculateSavings, type SavingsResult } from './engines/savings.js';

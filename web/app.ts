@@ -9,6 +9,7 @@ import { afterLedger, ledgerAction, viewLedger } from './views/ledger.js';
 import { openEditTx, openQuickAdd } from './views/entry.js';
 import { amountDisplay, bindKeypad, evalExpr, keypadHtml } from './keypad.js';
 import { afterBudget, planAction, planTop, viewBudget, type Plan } from './views/plan.js';
+import { afterBills, viewBills } from './views/bills.js';
 import { afterHome, homeAction, viewHome } from './views/home.js';
 import { catIcon, accIcon, ICON_CHOICES } from './icons.js';
 import { loadDemo } from './demo.js';
@@ -123,33 +124,6 @@ function moduleHeader(o: { crumb: string; th: string; en: string; counter?: stri
   </header>`;
 }
 
-/** Decision 10: unpaid bills first by due date, then paid ones (by due date). */
-const billOrder = <T extends { paid: boolean; due: string }>(xs: T[]) =>
-  [...xs].sort((a, b) => Number(a.paid) - Number(b.paid) || a.due.localeCompare(b.due));
-
-/** Set by payBill() so the next render plays the pending → paid flip on that plate once. */
-let justPaid: string | null = null;
-
-/** Bill plate (spec 4.5): light body + angled side with amount and pay button.
- *  Paid (Decision 10): dark body, calm grey side with yellow check and PAID mark; flips through yellow once after paying. */
-function billRow(b: { billId: string; name: string; amount: number; due: string; paid: boolean }, today: string) {
-  const p = parseDate(b.due);
-  const n = daysBetween(today, b.due);
-  const dd = `${String(p.d).padStart(2, '0')}.${String(p.m).padStart(2, '0')}`;
-  const soon = !b.paid && n <= 1;
-  const amt = U.bahtParts(b.amount);
-  return `<div class="plate ${b.paid ? 'paid' : ''} ${b.paid && justPaid === b.billId ? 'flip' : ''}">
-    <div class="pl-body"><span class="pl-n">${esc(b.name)}</span>
-      <span class="pl-d"><span aria-hidden="true">${b.paid ? 'PAID' : 'DUE'} · </span>${b.paid ? 'จ่ายแล้ว' : esc(U.relDays(n))} · ${dd}</span></div>
-    <div class="pl-side">${b.paid ? '<span class="pl-wm" aria-hidden="true">PAID</span>' : ''}
-      <span class="pl-amt">${amt.int}${amt.dec ? `<small>${amt.dec}</small>` : ''}<span class="sr"> บาท</span></span>
-      ${b.paid ? `<span class="pl-ok" role="img" aria-label="จ่ายแล้ว"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 5 9l5-6"/></svg></span>`
-        : `<button class="pl-pay" data-pay="${b.billId}" aria-label="บันทึกว่าจ่าย ${esc(b.name)} แล้ว">จ่าย</button>`}
-    </div>
-    ${soon ? '<i class="pl-dia" aria-hidden="true"></i><span class="sr">ใกล้ครบกำหนด</span>' : ''}
-  </div>`;
-}
-
 const GOAL_STATUS: Record<string, { en: string; th: string; cls: 'pos' | 'warn' | '' }> = {
   done: { en: 'DONE', th: 'สำเร็จ', cls: 'pos' },
   ahead: { en: 'AHEAD', th: 'เร็วกว่าแผน', cls: 'pos' },
@@ -178,26 +152,10 @@ function goalCard(g: ReturnType<typeof svc.getGoals>[number], full = false) {
 function viewPlan(sub = 'budget'): [string, string] {
   const tab = ['budget', 'bills', 'goals'].includes(sub) ? sub : 'budget';
   let body = '';
-  const today = svc.today();
   if (tab === 'budget') {
     body = viewBudget();
   } else if (tab === 'bills') {
-    const items = svc.getUpcomingBills();
-    const all = svc.getBills();
-    const subs = all.filter(b => b.active && b.isSubscription);
-    body = `
-      <div class="tiles" style="margin-top:12px;grid-template-columns:1fr 1fr">
-        <div class="tile"><div class="l">บิลประจำ / เดือน</div><div class="v">${baht(monthlyBills())}</div></div>
-        <div class="tile"><div class="l">Subscription (${subs.length})</div><div class="v">${baht(subs.reduce((a, b) => a + (b.cadence === 'yearly' ? Math.round(b.amount / 12) : b.amount), 0))}</div></div>
-      </div>
-      <div class="sec">${secH('THIS CYCLE', 'รอบนี้', 'calendar')}
-        ${items.length ? `<div class="plates">${billOrder(items).map(b => billRow(b, today)).join('')}</div>` : emptyBox('NO BILLS', 'ไม่มีบิลในรอบนี้')}</div>
-      <div class="sec">${secH('ALL BILLS', 'บิลทั้งหมด', 'list')}
-        ${all.length ? `<div class="card rows">${all.map(b => `<button class="row" data-bill="${b.id}" ${b.active ? '' : 'style="opacity:.55"'}>
-          <span class="ic">${ic(b.isSubscription ? 'subs' : 'calendar')}</span>
-          <span class="mid"><span class="n">${esc(b.name)}</span><span class="s">${b.cadence === 'monthly' ? `ทุกวันที่ ${b.dueDay}` : `ทุกปี ${b.dueDay} ${U.MON[(b.dueMonth ?? 1) - 1]}`}${b.active ? '' : ' · ปิดอยู่'}</span></span>
-          <span class="amt">${baht(b.amount)}</span></button>`).join('')}</div>` : emptyBox('NO BILLS', 'ยังไม่มีบิล', 'เพิ่มค่าห้อง ค่าเน็ต Subscription เพื่อให้ "ใช้ได้" แม่นขึ้น')}
-        <button class="btn block" data-act="new-bill" style="margin-top:10px">${ic('plus')}เพิ่มบิลประจำ</button></div>`;
+    body = viewBills();
   } else {
     const gs = svc.getGoals();
     body = `
@@ -208,7 +166,6 @@ function viewPlan(sub = 'budget'): [string, string] {
   }
   return [planTop(tab as Plan), body];
 }
-const monthlyBills = () => svc.getBills().filter(b => b.active).reduce((a, b) => a + (b.cadence === 'yearly' ? Math.round(b.amount / 12) : b.amount), 0);
 
 // ------------------------------------------------------------------ MORE
 function viewMore(sub?: string): [string, string] {
@@ -387,10 +344,8 @@ function payBill(id: string) {
   const b = svc.getBills().find(x => x.id === id)!;
   const t = guard(() => svc.payBill(id));
   if (!t) return;
-  justPaid = id;
   U.buzz(15); render();
-  justPaid = null;
-  U.toast(`จ่าย ${b.name} ${baht(b.amount)}`, { undo: () => { svc.voidTransaction(t.id, 'undo'); render(); } });
+  U.toast(`จ่าย ${b.name} ${baht(b.amount)}`, { undo: () => { if (tryDo(() => svc.voidTransaction(t.id, 'undo'))) render(); } });
 }
 
 function contribute(goalId: string) {
@@ -713,7 +668,7 @@ function showBootLog() {
 function afterRender(r: Route) {
   afterHome();
   if (r.page === 'ledger') afterLedger();
-  if (r.page === 'plan') afterBudget();
+  if (r.page === 'plan') { afterBudget(); afterBills(); }
   if (r.page === 'more' && r.sub === 'settings') {
     $('#set-cycle')?.addEventListener('change', e => { if (tryDo(() => svc.updateSettings({ cycleStartDay: Number((e.target as HTMLSelectElement).value) }))) U.toast('บันทึกแล้ว'); });
     $('#set-taxres')?.addEventListener('change', e => { const v = (e.target as HTMLInputElement).value; if (tryDo(() => svc.updateSettings({ monthlyTaxReserve: v.trim() ? parseBaht(v) : 0 }))) U.toast('บันทึกแล้ว'); });

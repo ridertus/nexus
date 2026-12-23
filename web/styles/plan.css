@@ -43,3 +43,25 @@
 .p-none .bt { width: 100%; }
 .kv2 { display: flex; gap: 12px; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid var(--l); color: var(--d); }
 .kv2 b { font-weight: 600; font-size: 18px; color: var(--t); white-space: nowrap; }
+
+/* bills */
+.p-route { position: relative; margin-top: 4px; }
+.p-route > svg { position: absolute; left: 0; top: 0; width: 88px; overflow: visible; pointer-events: none; }
+.p-route ol { list-style: none; padding: 12px 0 6px 88px; }
+.p-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 60px; margin: 14px 0; }
+.p-stop .tx { flex: 1 1 7em; }
+.p-stop b { display: block; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+.p-stop small { display: block; font-size: 14px; color: var(--d); }
+.p-stop small span { white-space: nowrap; }
+.p-stop .amt, .p-stop > strong { margin-left: auto; }
+.p-stop .amt { display: flex; align-items: center; gap: 10px; }
+.p-stop strong { font-size: 22px; font-weight: 600; white-space: nowrap; }
+.p-stop .bt { padding: 0 10px; font-size: 14px; white-space: nowrap; }
+.p-stop.paid b, .p-stop.paid strong { color: var(--d); font-weight: 500; }
+.p-stop.due { border-left: 3px solid var(--w); padding-left: 10px; background: #2a1a13; padding-right: 8px; }
+.p-stop.now { margin: 8px 0; padding: 6px 14px 6px 24px; background: var(--a); color: var(--on-a); clip-path: polygon(10px 0, 100% 0, 100% 100%, 10px 100%, 0 50%); }
+.p-stop.now small { color: var(--on-a); }
+.p-stop.end strong { font-size: 32px; color: var(--a); }
+.p-add { width: 100%; gap: 8px; margin: 14px 0; }
+.li.off { opacity: .6; }
+.li > .i:last-child { width: 18px; height: 18px; color: var(--d); }

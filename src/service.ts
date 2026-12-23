@@ -6,7 +6,7 @@ import { migrate } from './seed.js';
 import { parseDate, todayBangkok, cycleFor, type DateRange } from './dates.js';
 import { accountBalances, live } from './engines/ledger.js';
 import { averageSpent, calculatePlanSummary } from './engines/plan.js';
-import { calculateSafeToSpend, billsInCycle } from './engines/safe-to-spend.js';
+import { calculateBillRoute, calculateSafeToSpend, billsInCycle } from './engines/safe-to-spend.js';
 import { calculateBudgets, calculateGoals, calculateCashFlow } from './engines/budget-goals.js';
 import { calculateSavings, goalInSavings, goalSaved } from './engines/savings.js';
 import { calculateDays, calculateToday } from './engines/days.js';
@@ -126,6 +126,7 @@ export class NexusService {
 
   getSafeToSpend(asOf = this.today()) { return calculateSafeToSpend(this.data, asOf); }
   getBudgets(asOf = this.today()) { return calculateBudgets(this.data, asOf); }
+  getBillRoute(asOf = this.today()) { return calculateBillRoute(this.data, asOf); }
   getPlanSummary(asOf = this.today()) { return calculatePlanSummary(this.data, asOf); }
   getAverageSpent(categoryId: ID, cycles = 3) { return averageSpent(this.data, this.today(), categoryId, cycles); }
   getGoals(asOf = this.today()) { return calculateGoals(this.data, asOf); }

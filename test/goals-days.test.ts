@@ -316,6 +316,26 @@ test('budget page figures: time left, money per day, categories without a budget
   assert.equal(svc.getAverageSpent('cat_food'), B(300));                     // Sep, Oct, Nov
 });
 
+test('bill route: overdue bills come before today and the route ends at safe-to-spend', () => {
+  const svc = new NexusService(new MemoryStore(), () => '2026-12-22');
+  svc.updateAccount('acc_bank', { openingBalance: B(6_000) });
+  const bill = (name: string, amount: number, dueDay: number) => svc.addBill({ name, amount: B(amount), dueDay, categoryId: 'cat_home', accountId: 'acc_bank', cadence: 'monthly', isSubscription: false, startDate: '2026-12-01' }).id;
+  const rent = bill('Rent', 4_500, 5), net = bill('Net', 599, 15);
+  bill('Today', 100, 22); bill('Spotify', 69, 27);
+  svc.updateSettings({ monthlyTaxReserve: B(500) });
+  svc.payBill(rent, { date: '2026-12-05' });
+  const r = svc.getBillRoute();                                              // 1,500 left after rent
+  assert.deepEqual(r.past.map(b => [b.name, b.overdue, b.after]), [['Rent', false, undefined], ['Net', true, B(901)]]);
+  assert.deepEqual(r.next.map(b => [b.name, b.after]), [['Today', B(801)], ['Spotify', B(732)]]);
+  assert.deepEqual([r.available, r.overdue, r.end], [B(1_500), B(599), B(232)]);
+  assert.equal(r.end, svc.getSafeToSpend().safeToSpend);
+  svc.payBill(net);
+  assert.deepEqual([svc.getBillRoute().overdue, svc.getBillRoute().end], [0, B(232)]);
+  svc.updateSettings({ monthlyTaxReserve: B(1_000) });
+  assert.equal(svc.getBillRoute().end, B(-268));                             // short, not floored
+  assert.equal(svc.getSafeToSpend().shortfall, B(268));
+});
+
 test('AI tools report the projection in baht', async () => {
   const svc = new NexusService(new MemoryStore(), () => '2026-11-10');
   svc.setPlans({ cat_food: B(6_000) });
