@@ -296,6 +296,26 @@ test('budget projection appears from day 5 and uses the pace so far', () => {
   assert.equal(at('2026-11-10').getBudgets().lines[0]!.projectedRemaining, B(3_000));
 });
 
+test('budget page figures: time left, money per day, categories without a budget', () => {
+  const svc = new NexusService(new MemoryStore(), () => '2026-12-22');       // 10 days left of 31, today included
+  svc.setPlans({ cat_food: B(3_000), cat_transport: B(500) });
+  const spend = (categoryId: string, amount: number, date: string) => svc.addTransaction({ type: 'expense', amount: B(amount), accountId: 'acc_bank', categoryId, date });
+  spend('cat_food', 1_955, '2026-12-10');
+  spend('cat_transport', 620, '2026-12-11');
+  spend('cat_fun', 90, '2026-12-12');
+  const b = svc.getBudgets();
+  assert.equal(Math.round(b.timeLeft * 100), 29);
+  assert.deepEqual(b.lines.map(l => [l.remaining, l.perDay, l.over]), [[B(1_045), B(104), false], [B(-120), 0, true]]);
+  assert.equal(b.unplanned.find(u => u.categoryId === 'cat_fun')!.spent, B(90));
+  assert.ok(!b.unplanned.some(u => u.categoryId === 'cat_food'));
+  svc.addTransaction({ type: 'income', amount: B(1_000), withheld: B(30), accountId: 'acc_bank', categoryId: 'cat_salary', date: '2026-11-30' });
+  spend('cat_food', 300, '2026-11-30'); spend('cat_food', 600, '2026-09-01'); spend('cat_food', 999, '2026-08-31');
+  svc.addBill({ name: 'Net', amount: B(600), categoryId: 'cat_home', accountId: 'acc_bank', cadence: 'monthly', dueDay: 25, isSubscription: false });
+  svc.addBill({ name: 'iCloud', amount: B(1_200), categoryId: 'cat_subs', accountId: 'acc_bank', cadence: 'yearly', dueDay: 1, dueMonth: 3, isSubscription: true });
+  assert.deepEqual(svc.getPlanSummary(), { budgetLeft: B(925), billsDue: B(600), goalsSaved: 0, billsPerMonth: B(700), subscriptions: { count: 1, perMonth: B(100) }, previousIncome: B(970) });
+  assert.equal(svc.getAverageSpent('cat_food'), B(300));                     // Sep, Oct, Nov
+});
+
 test('AI tools report the projection in baht', async () => {
   const svc = new NexusService(new MemoryStore(), () => '2026-11-10');
   svc.setPlans({ cat_food: B(6_000) });

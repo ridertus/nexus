@@ -6,13 +6,22 @@ import { goalSaved } from './savings.js';
 
 // ---------- Budgets (monthly plan per expense category) ----------
 export interface BudgetLine { categoryId: ID; name: string; plan: Satang; spent: Satang; remaining: Satang; percentUsed: number; over: boolean;
+  perDay: Satang;                   // whole baht a day until the cycle ends; 0 when over
   /** Left at the end of the cycle at the current pace (negative = will go over). Only after PROJECTION_MIN_DAYS. */
   projectedRemaining?: Satang;
 }
 
 const PROJECTION_MIN_DAYS = 5;
 
-export function calculateBudgets(data: NexusData, asOf: DateStr): { cycle: DateRange; lines: BudgetLine[]; unplannedSpent: Satang } {
+export interface BudgetResult {
+  cycle: DateRange;
+  timeLeft: number;                 // share of the cycle after today, 0..1: what a budget should still have
+  lines: BudgetLine[];
+  unplanned: { categoryId: ID; name: string; spent: Satang }[];   // active categories without a budget
+  unplannedSpent: Satang;           // everything outside the budgets, archived categories included
+}
+
+export function calculateBudgets(data: NexusData, asOf: DateStr): BudgetResult {
   const cycle = cycleFor(asOf, data.settings.cycleStartDay);
   const exp = live(data.transactions).filter(t => t.type === 'expense' && !t.goalPurchaseId && inRange(t.date, cycle));
   const spentBy = new Map<ID | undefined, Satang>();
@@ -20,6 +29,7 @@ export function calculateBudgets(data: NexusData, asOf: DateStr): { cycle: DateR
 
   const cycleDays = daysBetween(cycle.from, cycle.to);
   const daysPassed = daysBetween(cycle.from, asOf) + 1; // including today
+  const daysLeft = Math.max(1, cycleDays - daysPassed + 1); // including today
 
   const lines: BudgetLine[] = [];
   const planned = new Set<ID>();
@@ -32,11 +42,14 @@ export function calculateBudgets(data: NexusData, asOf: DateStr): { cycle: DateR
       remaining: c.monthlyPlan - spent,
       percentUsed: Math.round((spent / c.monthlyPlan) * 1000) / 10,
       over: spent > c.monthlyPlan,
+      perDay: Math.max(0, Math.floor((c.monthlyPlan - spent) / daysLeft / 100) * 100),
       ...(daysPassed >= PROJECTION_MIN_DAYS ? { projectedRemaining: c.monthlyPlan - Math.round((spent * cycleDays) / daysPassed) } : {}),
     });
   }
   const unplannedSpent = sum([...spentBy].filter(([id]) => !id || !planned.has(id)).map(([, v]) => v));
-  return { cycle, lines, unplannedSpent };
+  const unplanned = data.categories.filter(c => c.kind === 'expense' && !c.archived && !c.monthlyPlan)
+    .map(c => ({ categoryId: c.id, name: c.name, spent: spentBy.get(c.id) ?? 0 }));
+  return { cycle, timeLeft: 1 - daysPassed / cycleDays, lines, unplanned, unplannedSpent };
 }
 
 // ---------- Goals ----------

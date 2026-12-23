@@ -238,6 +238,7 @@ a.goalc:hover { border-color: var(--line-2); }
 .grab { position: absolute; top: 5px; left: 50%; width: 36px; height: 4px; margin-left: -18px; background: var(--line-2); }
 
 /* amount sheets */
+.sheet .fine { font-size: 14px; }
 .qa-amt { display: flex; align-items: baseline; justify-content: flex-end; gap: 4px; padding: 6px 2px 2px; min-height: 64px; }
 .qa-amt .cur { font-family: var(--f-num); font-size: 26px; color: var(--ink-3); font-weight: 600; }
 .qa-amt .v { font-family: var(--f-num); font-size: 46px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; word-break: break-all; text-align: right; }

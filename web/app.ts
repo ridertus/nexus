@@ -1,5 +1,4 @@
 // NEXUS PWA — all views. Engine = ../src (same code + tests as the CLI).
-import { received } from '../src/engines/ledger.js';
 import type { Category, Account, Bill, Goal } from '../src/types.js';
 import { parseBaht } from '../src/money.js';
 import { defaultData } from '../src/seed.js';
@@ -9,6 +8,7 @@ import { drawTopo } from './topo.js';
 import { afterLedger, ledgerAction, viewLedger } from './views/ledger.js';
 import { openEditTx, openQuickAdd } from './views/entry.js';
 import { amountDisplay, bindKeypad, evalExpr, keypadHtml } from './keypad.js';
+import { afterBudget, planAction, planTop, viewBudget, type Plan } from './views/plan.js';
 import { afterHome, homeAction, viewHome } from './views/home.js';
 import { catIcon, accIcon, ICON_CHOICES } from './icons.js';
 import { loadDemo } from './demo.js';
@@ -174,48 +174,18 @@ function goalCard(g: ReturnType<typeof svc.getGoals>[number], full = false) {
   </div>`;
 }
 
-function budRow(l: { categoryId: string; name: string; plan: number; spent: number; remaining: number; percentUsed: number; over: boolean }, elapsed: number) {
-  const cls = l.over ? 'over' : l.percentUsed > elapsed * 100 + 10 ? 'warn' : '';
-  return `<button class="bud" data-plan="${l.categoryId}">
-    <div class="top"><span class="n">${esc(l.name)}</span><span class="v">${baht(l.spent)} <span>/ ${baht(l.plan)}</span></span></div>
-    <div class="seg" role="img" aria-label="ใช้ไป ${Math.round(l.percentUsed)}%"><i class="${cls}" style="width:${Math.min(100, l.percentUsed)}%"></i></div>
-    <div class="bot"><span class="${cls === 'over' ? 'neg' : cls === 'warn' ? 'warn' : ''}">${l.over ? `เกินงบ ${baht(-l.remaining)}` : `เหลือ ${baht(l.remaining)}`}</span><span>${Math.round(l.percentUsed)}%${cls === 'warn' ? ' · ใช้เร็วกว่าแผน' : ''}</span></div></button>`;
-}
-
 // ------------------------------------------------------------------ PLAN
 function viewPlan(sub = 'budget'): [string, string] {
   const tab = ['budget', 'bills', 'goals'].includes(sub) ? sub : 'budget';
-  const tabs = `<div class="segctl" role="tablist" style="margin-top:16px">
-    ${[['budget', 'งบ'], ['bills', 'บิลประจำ'], ['goals', 'เป้าหมาย']].map(([k, l]) => `<button role="tab" data-href="#plan-${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>`;
   let body = '';
   const today = svc.today();
   if (tab === 'budget') {
-    const bud = svc.getBudgets();
-    const s = svc.getSafeToSpend();
-    const elapsed = (daysBetween(s.cycle.from, today) + 1) / daysBetween(s.cycle.from, s.cycle.to);
-    const planned = bud.lines.reduce((a, l) => a + l.plan, 0), spent = bud.lines.reduce((a, l) => a + l.spent, 0);
-    const unplanned = svc.getCategories().filter(c => c.kind === 'expense' && !c.monthlyPlan);
-    const prevIncome = (() => { const c = cycleAt(-1); return svc.getTransactions({ from: c.from, to: c.to, type: 'income' }).reduce((a, t) => a + received(t), 0); })();
-    body = `${tabs}
-      <div class="tiles" style="margin-top:12px">
-        <div class="tile"><div class="l">งบรวม</div><div class="v">${baht(planned)}</div></div>
-        <div class="tile"><div class="l">ใช้ไป</div><div class="v">${baht(spent)}</div></div>
-        <div class="tile"><div class="l">นอกงบ</div><div class="v">${baht(bud.unplannedSpent)}</div></div>
-      </div>
-      ${prevIncome ? `<p class="fine" style="margin-top:8px">รายรับรอบก่อน ${baht(prevIncome)} · งบรวม + บิลประจำ = ${baht(planned + monthlyBills())} (${Math.round(((planned + monthlyBills()) / prevIncome) * 100)}% ของรายรับ)</p>` : ''}
-      <div class="sec">${secH('PLANNED', 'หมวดที่ตั้งงบ', 'tag')}
-        ${bud.lines.length ? `<div class="card rows">${bud.lines.map(l => budRow(l, elapsed)).join('')}</div>` : emptyBox('NO BUDGET', 'ยังไม่มีหมวดที่ตั้งงบ', 'แตะหมวดด้านล่างเพื่อตั้งงบต่อเดือน')}
-      </div>
-      ${unplanned.length ? `<div class="sec">${secH('UNPLANNED', 'ยังไม่ตั้งงบ', 'plus')}<div class="card rows">${unplanned.map(c => {
-        const sp = svc.getTransactions({ from: s.cycle.from, to: s.cycle.to, categoryId: c.id, type: 'expense' }).filter(t => !t.goalPurchaseId).reduce((a, t) => a + t.amount, 0);
-        return `<button class="row" data-plan="${c.id}"><span class="ic">${ic(catIcon(c))}</span><span class="mid"><span class="n">${esc(c.name)}</span><span class="s">รอบนี้ใช้ไป ${baht(sp)}</span></span><span class="muted" style="font-size:13px">ตั้งงบ</span></button>`;
-      }).join('')}</div></div>` : ''}
-      <p class="fine" style="margin-top:12px">แถบสีส้ม = ใช้เร็วกว่าเวลาที่ผ่านไปของรอบ (ตอนนี้ผ่านไป ${Math.round(elapsed * 100)}%)</p>`;
+    body = viewBudget();
   } else if (tab === 'bills') {
     const items = svc.getUpcomingBills();
     const all = svc.getBills();
     const subs = all.filter(b => b.active && b.isSubscription);
-    body = `${tabs}
+    body = `
       <div class="tiles" style="margin-top:12px;grid-template-columns:1fr 1fr">
         <div class="tile"><div class="l">บิลประจำ / เดือน</div><div class="v">${baht(monthlyBills())}</div></div>
         <div class="tile"><div class="l">Subscription (${subs.length})</div><div class="v">${baht(subs.reduce((a, b) => a + (b.cadence === 'yearly' ? Math.round(b.amount / 12) : b.amount), 0))}</div></div>
@@ -230,13 +200,13 @@ function viewPlan(sub = 'budget'): [string, string] {
         <button class="btn block" data-act="new-bill" style="margin-top:10px">${ic('plus')}เพิ่มบิลประจำ</button></div>`;
   } else {
     const gs = svc.getGoals();
-    body = `${tabs}
+    body = `
       <div class="sec" style="margin-top:16px"><div class="goals-grid">${gs.map(g => goalCard(g, true)).join('')}</div>
       ${gs.length ? '' : emptyBox('NO GOALS', 'ยังไม่มีเป้าหมาย', 'เช่น เงินสำรองฉุกเฉิน 3–6 เดือนของค่าใช้จ่าย')}
       <button class="btn block" data-act="new-goal" style="margin-top:10px">${ic('plus')}เพิ่มเป้าหมาย</button>
       <p class="fine" style="margin-top:10px">"ออมเพิ่ม" = โอนจากบัญชีใช้จ่ายไปบัญชีเงินออม · ยอดออมรายเดือนถูกกันไว้ใน "ใช้ได้" จนกว่าจะโอนจริง</p></div>`;
   }
-  return [moduleHeader({ crumb: 'PLAN', th: 'แผน', en: 'PLAN', counter: `${['budget', 'bills', 'goals'].indexOf(tab) + 1} / 3` }), body];
+  return [planTop(tab as Plan), body];
 }
 const monthlyBills = () => svc.getBills().filter(b => b.active).reduce((a, b) => a + (b.cadence === 'yearly' ? Math.round(b.amount / 12) : b.amount), 0);
 
@@ -405,10 +375,10 @@ function amountSheet(o: { title: string; initial?: number; sub?: string; extra?:
 
 function openPlan(catId: string) {
   const c = svc.getCategories(true).find(x => x.id === catId)!;
-  const avg = (() => { let sum = 0; for (let i = 1; i <= 3; i++) { const cy = cycleAt(-i); sum += svc.getTransactions({ from: cy.from, to: cy.to, categoryId: catId, type: 'expense' }).filter(t => !t.goalPurchaseId).reduce((a, t) => a + t.amount, 0); } return Math.round(sum / 3); })();
+  const avg = svc.getAverageSpent(catId);
   amountSheet({
     title: `งบ "${c.name}" ต่อรอบ`, initial: c.monthlyPlan, allowZero: true,
-    sub: avg ? `เฉลี่ย 3 รอบที่ผ่านมา ${baht(avg)} · ใส่ 0 เพื่อยกเลิกงบ` : 'ใส่ 0 เพื่อยกเลิกงบ',
+    sub: avg ? `เฉลี่ย 3 รอบที่ผ่านมา ${baht(Math.round(avg / 100) * 100)} · ใส่ 0 เพื่อยกเลิกงบ` : 'ใส่ 0 เพื่อยกเลิกงบ',
     onSave: v => { if (tryDo(() => svc.setPlans({ [catId]: v }))) { U.closeSheet(); render(); U.toast(v ? `ตั้งงบ ${c.name} ${baht(v)}` : `ยกเลิกงบ ${c.name}`); } },
   });
 }
@@ -743,6 +713,7 @@ function showBootLog() {
 function afterRender(r: Route) {
   afterHome();
   if (r.page === 'ledger') afterLedger();
+  if (r.page === 'plan') afterBudget();
   if (r.page === 'more' && r.sub === 'settings') {
     $('#set-cycle')?.addEventListener('change', e => { if (tryDo(() => svc.updateSettings({ cycleStartDay: Number((e.target as HTMLSelectElement).value) }))) U.toast('บันทึกแล้ว'); });
     $('#set-taxres')?.addEventListener('change', e => { const v = (e.target as HTMLInputElement).value; if (tryDo(() => svc.updateSettings({ monthlyTaxReserve: v.trim() ? parseBaht(v) : 0 }))) U.toast('บันทึกแล้ว'); });
@@ -755,7 +726,7 @@ function afterRender(r: Route) {
 }
 
 document.addEventListener('click', e => {
-  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-h],[data-tx],[data-pay],[data-plan],[data-bill],[data-goal],[data-contrib],[data-acc],[data-cat],[data-cattab],[data-l],[data-href],[data-taxyear],[data-taxbasis],[data-allow],[data-setreserve],[data-income]');
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-h],[data-tx],[data-pay],[data-plan],[data-bill],[data-goal],[data-contrib],[data-acc],[data-cat],[data-cattab],[data-l],[data-p],[data-href],[data-taxyear],[data-taxbasis],[data-allow],[data-setreserve],[data-income]');
   if (!t || t.closest('.sheet') && !t.matches('[data-href]')) return;
   const d = t.dataset;
   if (d.act) {
@@ -775,6 +746,7 @@ document.addEventListener('click', e => {
   }
   if (d.h) return homeAction(d.h);
   if (d.l) return ledgerAction(d);
+  if (d.p) return planAction(d);
   if (d.tx) return openEditTx(d.tx);
   if (d.pay) return payBill(d.pay);
   if (d.plan) return openPlan(d.plan);

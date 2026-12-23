@@ -7,6 +7,7 @@ export { defaultData, SCHEMA_VERSION } from './seed.js';
 export { groupCategories, summarize, type CategoryGroup, type CategoryTotal, type LedgerSummary } from './engines/ledger.js';
 export { calculateSafeToSpend, type SafeToSpendResult } from './engines/safe-to-spend.js';
 export { calculateBudgets, calculateGoals, calculateCashFlow } from './engines/budget-goals.js';
+export { averageSpent, billsPerMonth, calculatePlanSummary, type PlanSummary } from './engines/plan.js';
 export { calculateSavings, type SavingsResult } from './engines/savings.js';
 export { calculateDays, calculateToday, dayScale, type DaySummary, type TodaySummary, type DayState } from './engines/days.js';
 export { previewEntry, type EntryPreview, type PreviewInput } from './engines/preview.js';
