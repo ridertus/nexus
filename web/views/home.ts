@@ -135,6 +135,11 @@ function txLine(t: Transaction, m: ReturnType<typeof maps>) {
 function todayCard() {
   const t = svc.getToday(), over = t.left < 0;
   const avg = svc.getSettings().incomeMode === 'none';
+  if (avg && (svc.getRunway().daysObserved <= 1 || t.allowance < 100)) {      // on the first day the average is only today itself
+    const spent = num(t.spent);
+    return `<div class="pan key cut"><span class="eb" aria-hidden="true">01 / TODAY</span>
+    <div>${figure(spent, spent)}<small>บาท ใช้ไปวันนี้</small></div><div><small>ยังไม่มีค่าเฉลี่ย</small></div></div>`;
+  }
   const abs = over ? wholeUp(-t.left) : whole(t.left);
   const label = avg ? (over ? 'บาท เกินค่าเฉลี่ย' : 'บาท ก่อนถึงค่าเฉลี่ย') : over ? 'บาท เกินวันนี้' : 'บาท ใช้ได้อีกวันนี้';
   const ratio = t.allowance ? Math.min(1, t.spent / t.allowance) : t.spent ? 1 : 0;
