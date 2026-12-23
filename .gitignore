@@ -6,6 +6,7 @@ dist-web/
 # never commit personal finance data
 nexus.json
 nexus-backup-*.json
+nexus-raw-*
 nexus-*.csv
 backups/
 

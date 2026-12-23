@@ -37,7 +37,7 @@ export function formSheet(o: { title: string; body: string; onSave: (f: HTMLForm
 
 /** One amount, typed on the number pad. */
 export function amountSheet(o: { title: string; initial?: number; sub: string; onSave: (v: number) => void }) {
-  let expr = o.initial ? String(o.initial / 100) : '';
+  let expr = o.initial && o.initial > 0 ? String(o.initial / 100) : '';
   const el = U.openSheet({ title: o.title, body: `<p class="fine">${o.sub}</p><div class="a-amt" aria-live="polite"></div><p class="a-sum"></p>`, keypad: keypadHtml('บันทึก') });
   const draw = () => {
     const v = evalExpr(expr), shown = fmtExpr(expr) || '0';

@@ -58,6 +58,7 @@ document.fonts?.ready.then(afterBills);
 // ---------------- pay, add, edit ----------------
 export function payBill(id: string) {
   const b = svc.getBills().find(x => x.id === id)!;
+  if (b.amount <= 0) { billForm(b); U.buzz(40); return void ($('.sheet .p-why')!.textContent = 'ใส่ยอดบิลก่อน แล้วค่อยกดจ่าย'); }
   const t = guard(() => svc.payBill(id));
   if (!t) return;
   U.buzz(15); env.render();

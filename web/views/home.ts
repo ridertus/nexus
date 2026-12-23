@@ -71,7 +71,7 @@ function strip(days: DaySummary[]) {
   const today = svc.today();
   const perDay = svc.getToday().allowance;
   const scale = dayScale(days, perDay);
-  const h = (v: number) => Math.max(.02, Math.min(1, v / scale));
+  const h = (v: number) => Math.max(.02, Math.min(1, v / scale || 0));   // no height when damaged data gives no figure
   const at = days.findIndex(d => d.state === 'today'), n = days.length;
   const cols = days.map(d => {
     const height = d.state === 'missed' ? .42 : d.state === 'future' ? h(perDay) : h(d.spent);

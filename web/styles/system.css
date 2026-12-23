@@ -91,3 +91,13 @@
 .bl.sub { padding-left: 16px; color: var(--d); }
 .bl.end { margin-top: 8px; padding-top: 12px; border-top: 1px dashed var(--l2); }
 .b-dim { color: var(--d); } .b-sig { color: var(--a); } .b-pos { color: var(--ok); } .b-warn, .b-neg { color: var(--w); } .b-info { color: #86c5e6; }
+
+/* ---------------- values that are wrong ---------------- */
+.s-prob { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 6px 0; border-top: 1px solid var(--l); }
+.s-prob > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.s-prob b { display: block; font-weight: 600; }
+.s-prob small { display: block; font-size: 14px; color: var(--w); }
+.s-prob .bt { flex: none; min-width: 56px; }
+.s-rest summary { display: flex; align-items: center; min-height: 48px; border-top: 1px solid var(--l); font-weight: 600; cursor: pointer; }
+#s-prob { padding: 0 12px; }
+#s-prob:not(:empty) { padding-bottom: 8px; }

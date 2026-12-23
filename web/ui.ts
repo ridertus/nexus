@@ -11,11 +11,12 @@ const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"
 export const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, c => ESC[c]!);
 export const ic = (name: string) => ICONS[name] ?? ICONS.other!;
 
-/** ฿1,234 (decimals only when non-zero). Uses a real minus sign. */
+/** ฿1,234 (decimals only when non-zero). Uses a real minus sign. A dash when damaged data gives no figure. */
 export const baht = (s: number, o: { sign?: boolean; dec?: boolean } = {}) =>
-  formatBaht(s, { decimals: o.dec, sign: o.sign }).replace('-', '−');
+  Number.isFinite(s) ? formatBaht(s, { decimals: o.dec, sign: o.sign }).replace('-', '−') : '–';
 /** Split for big displays: { int: "41,676", dec: ".50" | "" } */
 export function bahtParts(s: number) {
+  if (!Number.isFinite(s)) return { neg: false, int: '–', dec: '' };
   const abs = Math.abs(s);
   const int = Math.floor(abs / 100).toLocaleString('en-US');
   const st = abs % 100;
@@ -221,6 +222,6 @@ export async function saveFile(name: string, text: string, type: string): Promis
   const blob = new Blob([text], { type }), w = await file.createWritable();
   await w.write(blob);
   await w.close();
-  if ((await file.getFile()).size !== blob.size) throw new Error('ไฟล์ที่ได้ไม่ครบ ลองเก็บที่อื่น');
+  if (await (await file.getFile()).text() !== await blob.text()) throw new Error('ไฟล์ที่ได้ไม่ครบ ลองเก็บที่อื่น');
   return 'saved';
 }

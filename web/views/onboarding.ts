@@ -76,7 +76,7 @@ export function onboarding(step = 0, fresh = false) {
   $$('[data-mode]', box).forEach(b => b.addEventListener('click', () => { draft.none = b.dataset.mode === 'none'; if (draft.none) draft.cycle = 1; onboarding(step); }));
   $$('[data-cyc]', box).forEach(b => b.addEventListener('click', () => { draft.cycle = Number(b.dataset.cyc); onboarding(step); }));
   $('#onb-cyc', box)?.addEventListener('change', e => { draft.cycle = Number((e.target as HTMLSelectElement).value); onboarding(step); });
-  $<HTMLInputElement>('#onb-restore', box)?.addEventListener('change', e => { const i = e.target as HTMLInputElement, f = i.files?.[0]; i.value = ''; if (f) void restore(f, leave); });
+  $<HTMLInputElement>('#onb-restore', box)?.addEventListener('change', e => { const i = e.target as HTMLInputElement, f = i.files?.[0]; i.value = ''; if (f) void restore(f, { onDone: leave }); });
 }
 function finish(to: string) {
   setPrefs({ onboarded: true, demo: false, lastBoot: svc.today() });

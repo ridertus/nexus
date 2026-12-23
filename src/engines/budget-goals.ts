@@ -56,22 +56,25 @@ export function calculateBudgets(data: NexusData, asOf: DateStr): BudgetResult {
 export interface GoalProgress {
   goalId: ID; name: string; target: Satang; saved: Satang; percent: number;
   inSavings: Satang;               // the part of `saved` that is in savings accounts
-  status: 'done' | 'ahead' | 'on_track' | 'behind' | 'no_plan';
-  projectedDate?: DateStr;
+  status: 'done' | 'ahead' | 'on_track' | 'behind' | 'no_plan' | 'no_target';   // no_target: saved by v3 without an amount
+  projectedDate?: DateStr;          // none when it is more than MAX_MONTHS away
   neededPerMonth?: Satang;          // to hit targetDate from here
 }
+
+const MAX_MONTHS = 1200;
 
 export function calculateGoals(data: NexusData, asOf: DateStr): GoalProgress[] {
   return data.goals.filter(g => !g.archived).map(g => {
     const saved = goalSaved(data, g, asOf);
     const left = Math.max(0, g.target - saved);
-    const percent = g.target > 0 ? Math.min(100, Math.round((saved / g.target) * 1000) / 10) : 100;
+    const percent = g.target > 0 ? Math.min(100, Math.round((saved / g.target) * 1000) / 10) : 0;
     const base = { goalId: g.id, name: g.name, target: g.target, saved, percent, inSavings: goalInSavings(data, g, asOf) };
+    if (g.target <= 0) return { ...base, status: 'no_target' as const };
     if (left === 0) return { ...base, status: 'done' as const };
 
     let projectedDate: DateStr | undefined;
-    if (g.monthlyContribution > 0) {
-      const months = Math.ceil(left / g.monthlyContribution);
+    const months = g.monthlyContribution > 0 ? Math.ceil(left / g.monthlyContribution) : Infinity;
+    if (months <= MAX_MONTHS) {
       const { y, m, d } = parseDate(asOf);
       const p = addMonths(y, m, months);
       projectedDate = toDateStr(p.y, p.m, Math.min(d, 28));

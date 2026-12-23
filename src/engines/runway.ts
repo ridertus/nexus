@@ -45,7 +45,7 @@ export function calculateRunway(data: NexusData, asOf: DateStr, window = 30): Ru
   return {
     asOf, spendable, withSavings, daysObserved, lowData: daysObserved < 14,
     flexiblePerDay, billsPerDay, burnPerDay, days, daysWithSavings,
-    runOutDate: days === null ? null : addDays(asOf, days),
+    runOutDate: days === null ? null : addDays(asOf, Math.min(days, 36_500)),   // a century is enough; dates have an end
     incomeInWindow, window,
   };
 }

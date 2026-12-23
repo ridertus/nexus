@@ -45,7 +45,7 @@ export function viewTax(): string {
     <section class="note s-warn"><span><b>ประมาณการเพื่อวางแผนเท่านั้น</b> ไม่ใช่การยื่นภาษี ยืนยันตัวเลขจริงที่ efiling.rd.go.th<br>ภ.ง.ด.90/91 ของปีภาษี ${U.be(year)} ยื่นภายใน 31 มี.ค. ${U.be(year + 1)} (ยื่นออนไลน์มักได้ขยายถึงต้นเมษายน ตรวจประกาศกรมสรรพากรของปีนั้น)<br>อัตราภาษีตรวจล่าสุด ${U.dMed(e.rules.verifiedAt)}<br>ประมาณทั้งปี = ยอดจริง + ค่าเฉลี่ยต่อเดือนตั้งแต่เดือนแรกที่บันทึก × เดือนที่เหลือ</span></section>`;
 }
 
-function allowanceForm(i: number) {
+export function allowanceForm(i: number) {
   const list = svc.getSettings().taxAllowances, a = list[i];
   formSheet({
     title: a ? 'แก้ไขค่าลดหย่อน' : 'เพิ่มค่าลดหย่อน',

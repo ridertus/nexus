@@ -2,7 +2,8 @@
 import type { Account, Bill, Category, DateStr, Goal, GoalOutcome, ID, NexusData, Settings, Transaction } from './types.js';
 import { type Satang, assertSatang } from './money.js';
 import type { Store } from './store-types.js';
-import { checkData, readBackup } from './backup.js';
+import { readBackup } from './backup.js';
+import { checkData, countable } from './check.js';
 import { parseDate, todayBangkok, cycleFor, type DateRange } from './dates.js';
 import { accountBalances, live, summarizeAccounts } from './engines/ledger.js';
 import { calculateGoalPlan, suggestMonthly } from './engines/goal-plan.js';
@@ -106,6 +107,8 @@ export class NexusService {
   }
 
   // ---------------- read ----------------
+  /** The data as the engines should see it. Use `data` to show or change a stored value. */
+  private get figures() { return countable(this.data); }
   snapshot(): NexusData { return structuredClone(this.data); }
   getSettings(): Settings { return structuredClone(this.data.settings); }
   getAccounts(includeArchived = false) {
@@ -132,23 +135,23 @@ export class NexusService {
     return structuredClone(q.limit ? out.slice(0, q.limit) : out);
   }
 
-  getSafeToSpend(asOf = this.today()) { return calculateSafeToSpend(this.data, asOf); }
-  getBudgets(asOf = this.today()) { return calculateBudgets(this.data, asOf); }
-  getBillRoute(asOf = this.today()) { return calculateBillRoute(this.data, asOf); }
-  getPlanSummary(asOf = this.today()) { return calculatePlanSummary(this.data, asOf); }
-  getAverageSpent(categoryId: ID, cycles = 3) { return averageSpent(this.data, this.today(), categoryId, cycles); }
-  getGoals(asOf = this.today()) { return calculateGoals(this.data, asOf); }
-  getGoalPlan(goalId: ID, asOf = this.today()) { return calculateGoalPlan(this.data, asOf, this.goal(goalId)); }
+  getSafeToSpend(asOf = this.today()) { return calculateSafeToSpend(this.figures, asOf); }
+  getBudgets(asOf = this.today()) { return calculateBudgets(this.figures, asOf); }
+  getBillRoute(asOf = this.today()) { return calculateBillRoute(this.figures, asOf); }
+  getPlanSummary(asOf = this.today()) { return calculatePlanSummary(this.figures, asOf); }
+  getAverageSpent(categoryId: ID, cycles = 3) { return averageSpent(this.figures, this.today(), categoryId, cycles); }
+  getGoals(asOf = this.today()) { return calculateGoals(this.figures, asOf); }
+  getGoalPlan(goalId: ID, asOf = this.today()) { return calculateGoalPlan(this.figures, asOf, this.goal(goalId, this.figures)); }
   getSuggestedMonthly(left: Satang, targetDate?: DateStr) { return suggestMonthly(left, this.today(), targetDate); }
-  getSavings(asOf = this.today()) { return calculateSavings(this.data, asOf); }
-  getDays(asOf = this.today(), cycle?: DateRange) { return calculateDays(this.data, asOf, cycle); }
-  getToday(asOf = this.today()) { return calculateToday(this.data, asOf); }
-  previewEntry(input: PreviewInput, editId?: ID) { return previewEntry(this.data, this.today(), input, editId); }
-  getCashFlow(months = 6, asOf = this.today()) { return calculateCashFlow(this.data, asOf, months); }
-  getRunway(asOf = this.today(), window = 30) { return calculateRunway(this.data, asOf, window); }
-  getTax(year = Number(this.today().slice(0, 4))) { return estimateTax(this.data, year, this.today()); }
+  getSavings(asOf = this.today()) { return calculateSavings(this.figures, asOf); }
+  getDays(asOf = this.today(), cycle?: DateRange) { return calculateDays(this.figures, asOf, cycle); }
+  getToday(asOf = this.today()) { return calculateToday(this.figures, asOf); }
+  previewEntry(input: PreviewInput, editId?: ID) { return previewEntry(this.figures, this.today(), input, editId); }
+  getCashFlow(months = 6, asOf = this.today()) { return calculateCashFlow(this.figures, asOf, months); }
+  getRunway(asOf = this.today(), window = 30) { return calculateRunway(this.figures, asOf, window); }
+  getTax(year = Number(this.today().slice(0, 4))) { return estimateTax(this.figures, year, this.today()); }
   getUpcomingBills(asOf = this.today()) {
-    return billsInCycle(this.data.bills, this.data, cycleFor(asOf, this.data.settings.cycleStartDay));
+    return billsInCycle(this.figures.bills, this.figures, cycleFor(asOf, this.figures.settings.cycleStartDay));
   }
 
   /** Everything the dashboard needs in one call. */
@@ -214,7 +217,7 @@ export class NexusService {
   // ---------------- transactions ----------------
   /** The money behind a closed goal is settled: it cannot change until the goal is reopened. */
   private rejectClosedGoal(...ids: (ID | undefined)[]) {
-    const id = ids.find(x => x && this.goal(x).closed);
+    const id = ids.find(x => x && this.data.goals.find(g => g.id === x)?.closed);
     if (id) throw new ClosedGoalError(id);
   }
 
@@ -229,11 +232,14 @@ export class NexusService {
     const old = this.data.transactions.find(t => t.id === id) ?? fail(`Unknown transaction ${id}`);
     if (old.voided) fail('Cannot edit a voided transaction');
     const { id: _i, createdAt, voided, source, ...rest } = old;
+    // a link to a bill or goal that is gone cannot be kept; saving the entry removes it
+    if (!this.data.bills.some(b => b.id === rest.billId)) delete rest.billId;
+    if (!this.data.goals.some(g => g.id === rest.goalId)) delete rest.goalId;
     const merged = { ...rest, source, ...patch } as NewTransaction;
     // allow clearing optional fields by passing null
     for (const [k, v] of Object.entries(patch)) if (v === null) delete (merged as any)[k];
     const t: Transaction = { ...this.validateTransaction(merged), id, createdAt };
-    if (old.goalPurchaseId) {
+    if (old.goalPurchaseId && this.data.goals.some(g => g.id === old.goalPurchaseId)) {
       t.goalPurchaseId = old.goalPurchaseId;
       this.checkPurchaseEdit(old, t);
     }
@@ -264,7 +270,7 @@ export class NexusService {
     const i = this.data.transactions.findIndex(t => t.id === id);
     if (i < 0) fail(`Unknown transaction ${id}`);
     const old = this.data.transactions[i]!;
-    const bought = old.voided && old.goalPurchaseId ? this.goal(old.goalPurchaseId) : undefined;
+    const bought = old.voided ? this.data.goals.find(g => g.id === old.goalPurchaseId) : undefined;
     if (old.voided) this.rejectClosedGoal(old.goalId);
     if (bought?.closed) fail(`Goal "${bought.name}" is already closed; reopen it first`);
     this.commit(d => {
@@ -368,7 +374,7 @@ export class NexusService {
   }
 
   // ---------------- goals ----------------
-  private goal(id: ID): Goal { return this.data.goals.find(g => g.id === id) ?? fail(`Unknown goal ${id}`); }
+  private goal(id: ID, d = this.data): Goal { return d.goals.find(g => g.id === id) ?? fail(`Unknown goal ${id}`); }
 
   /** `startWith`: unassigned savings that belong to the goal from the start. */
   addGoal(g: Omit<Goal, 'id' | 'archived' | 'earmarked' | 'closed'>, startWith: Satang = 0): Goal {
@@ -450,6 +456,7 @@ export class NexusService {
       }
       case 'kept': {
         const saved = goalSaved(this.data, g, date);
+        if (g.target <= 0) fail('Goal has no target');
         if (saved < g.target) fail('Goal has not reached its target yet');
         const held = goalInSavings(this.data, g, date);
         return this.commitGoal(goalId, x => close(x, { outcome: 'kept', date, amount: saved, held }));
@@ -528,18 +535,23 @@ export class NexusService {
 
   /** Look into a backup file without restoring it. Throws BackupError when it cannot be restored. */
   inspectBackup(raw: unknown) {
-    const { data, exportedAt, loose } = readBackup(raw);
-    return { exportedAt, loose, ...new NexusService({ load: () => data, save: () => {} }, this.clock).getContents() };
+    const { data, ...about } = readBackup(raw);
+    return { ...about, ...new NexusService({ load: () => data, save: () => {} }, this.clock).getContents() };
   }
 
-  /** Replace everything (restore from a backup file). The whole file is checked first; throws BackupError and changes nothing if it is not right. */
-  replaceAll(raw: unknown): void {
-    const { data } = readBackup(raw);
-    this.commit(x => {
-      for (const k of Object.keys(x)) delete x[k as keyof NexusData];   // an older backup lacks optional fields like quietDays; ours must not stay behind
-      Object.assign(x, data);
-    });
-    this.drafts.clear();
+  /** Replace everything (restore from a backup file). The whole file is checked first; throws BackupError and changes nothing if it is damaged.
+   *  Returns the way back: it puts the old data in place exactly as it was, even if that had problems of its own. */
+  replaceAll(raw: unknown): () => void {
+    const { data } = readBackup(raw), before = this.snapshot();
+    const put = (d: NexusData) => {
+      this.commit(x => {
+        for (const k of Object.keys(x)) delete x[k as keyof NexusData];   // an older backup lacks optional fields like quietDays; ours must not stay behind
+        Object.assign(x, d);
+      });
+      this.drafts.clear();
+    };
+    put(data);
+    return () => put(before);
   }
 
   // ---------------- export ----------------

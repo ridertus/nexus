@@ -8,9 +8,9 @@ import * as U from '../ui.js';
 /** Plain figure with a real minus sign; decimals only when there are any. */
 export const num = (s: number) => U.baht(s).replace('฿', '');
 /** Whole baht, rounded down: never promise more than there is. */
-export const whole = (s: number) => Math.floor(s / 100).toLocaleString('en-US').replace('-', '−');
+export const whole = (s: number) => Number.isFinite(s) ? Math.floor(s / 100).toLocaleString('en-US').replace('-', '−') : '–';
 /** Whole baht, rounded up: for amounts that are over or missing. */
-export const wholeUp = (s: number) => Math.ceil(s / 100).toLocaleString('en-US');
+export const wholeUp = (s: number) => Number.isFinite(s) ? Math.ceil(s / 100).toLocaleString('en-US') : '–';
 
 /** Top of a page under the system page. */
 export const subTop = (en: string, th: string) => `<div class="s-top"><a href="#more" aria-label="กลับไปหน้าระบบ">${icon('back')}</a><div><div class="eb" aria-hidden="true">// SYSTEM / ${en}</div><h1 tabindex="-1">${th}</h1></div></div>`;

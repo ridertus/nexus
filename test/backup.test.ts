@@ -1,7 +1,8 @@
 // Backup files: what goes out can come back, and a bad file never touches the data (NEXUS-V4.md section 5.3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BackupError } from '../src/backup.js';
+import { BackupError, readBackup } from '../src/backup.js';
+import type { NexusData } from '../src/types.js';
 import { NexusService } from '../src/service.js';
 import { MemoryStore } from '../src/store.js';
 import { loadDemo } from '../web/demo.js';
@@ -21,7 +22,7 @@ test('a backup restores to exactly the same data, and says what is in it first',
   b.markQuietDay('2026-12-20');
   const info = b.inspectBackup(file);
   assert.deepEqual(info, {
-    exportedAt: '2026-12-23T18:30:00.000Z', loose: 0, voided: 1, transactions: a.getTransactions().length, lastDate: '2026-12-23',
+    exportedAt: '2026-12-23T18:30:00.000Z', fix: [], loose: [], voided: 1, transactions: a.getTransactions().length, lastDate: '2026-12-23',
     total: a.getAccounts().reduce((s, x) => s + x.balance, 0),
   });
   assert.equal(b.getTransactions().length, 0, 'looking does not restore');
@@ -64,7 +65,14 @@ test('a file that is broken or not from NEXUS is refused and nothing changes', (
   broken('withheld too much', d => { const t = d.transactions.find((x: any) => x.withheld); t.withheld = t.amount + 1; });
   broken('opening balance', d => { d.accounts[0].openingBalance = null; });
   broken('bill day', d => { d.bills[0].dueDay = 40; });
-  broken('goal target', d => { d.goals[0].target = -1; });
+  for (const v of [null, 'abc', 10.5, 1e19]) {
+    broken(`goal target ${v}`, d => { d.goals[0].target = v; });
+    broken(`goal saving ${v}`, d => { d.goals[0].monthlyContribution = v; });
+    broken(`bill amount ${v}`, d => { d.bills[0].amount = v; });
+    broken(`tax reserve ${v}`, d => { d.settings.monthlyTaxReserve = v; });
+    broken(`allowance ${v}`, d => { d.settings.taxAllowances = [{ label: 'x', amount: v }]; });
+    if (v !== null) broken(`budget ${v}`, d => { d.categories.find((c: any) => c.kind === 'expense').monthlyPlan = v; });
+  }
   broken('closed goal', d => { d.goals[0].closed = { outcome: 'lost' }; });
   broken('cycle', d => { d.settings.cycleStartDay = 31; });
   broken('quiet days', d => { d.quietDays = ['soon']; });
@@ -77,9 +85,81 @@ test('an entry that names a missing goal or bill is counted, not refused', () =>
   const d = demo().snapshot();
   d.goals.pop();
   const svc = make();
-  assert.ok(svc.inspectBackup(d).loose > 0);
+  const { loose } = svc.inspectBackup(d);
+  assert.ok(loose.length > 0 && loose.every(p => p.kind === 'transaction' && p.field === 'goalId' && p.date));
   svc.replaceAll(d);
   assert.deepEqual(svc.check().broken, []);
+  // such an entry can be voided, brought back and edited; saving it removes the dead link
+  const [a, b] = loose as [typeof loose[0], typeof loose[0]];
+  svc.voidTransaction(a.id); svc.unvoidTransaction(a.id);
+  svc.updateTransaction(a.id, { note: 'checked' });
+  assert.equal(svc.check().loose.length, loose.length - 1);
+  assert.notEqual(a.id, b.id);
+});
+
+// ---------------- values v3 accepted by mistake ----------------
+/** Every amount v3 could save as zero or below, set to `v`. */
+const flawed = (v: number): NexusData => {
+  const d = demo().snapshot();
+  d.goals[0]!.target = v;
+  d.goals[0]!.targetDate = '2027-06-01';
+  d.goals[1]!.monthlyContribution = Math.min(v, -100);
+  d.bills[0]!.amount = v;
+  d.categories.find(c => c.id === 'cat_food')!.monthlyPlan = Math.min(v, -100);
+  d.settings.monthlyTaxReserve = Math.min(v, -100);
+  d.settings.taxAllowances = [{ label: 'SSO', amount: Math.min(v, -100) }, { label: 'RMF', amount: B(100) }];
+  return d;
+};
+const open = (d: NexusData) => new NexusService(new MemoryStore(d), () => '2026-12-23');
+
+test('amounts of zero or below are restored as they are, and named', () => {
+  for (const v of [0, B(-500)]) {
+    const old = flawed(v), a = open(old), b = make();
+    const info = b.inspectBackup(JSON.parse(a.exportBackup()));
+    assert.deepEqual(info.fix.map(p => `${p.kind}.${p.field}`).sort(), ['allowance.amount', 'bill.amount', 'category.monthlyPlan', 'goal.monthlyContribution', 'goal.target', 'settings.monthlyTaxReserve']);
+    assert.ok(info.fix.every(p => p.name || p.kind === 'settings'));
+    b.replaceAll(JSON.parse(a.exportBackup()));
+    assert.deepEqual(b.snapshot(), old, 'no value was corrected');
+    assert.deepEqual(b.check().broken, []);
+  }
+});
+
+/** Every number in a result must be one that can be shown. */
+const finite = (x: unknown, at: string): void => {
+  if (typeof x === 'number') assert.ok(Number.isFinite(x), `${at} is ${x}`);
+  else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) finite(v, `${at}.${k}`);
+};
+const readEverything = (s: NexusService) => {
+  for (const [name, get] of Object.entries({
+    dashboard: () => s.getDashboard(), route: () => s.getBillRoute(), plan: () => s.getPlanSummary(), savings: () => s.getSavings(), days: () => s.getDays(), today: () => s.getToday(),
+    runway: () => s.getRunway(), tax: () => s.getTax(), accounts: () => s.getAccountSummary(), contents: () => s.getContents(), goals: () => s.getGoals().map(g => s.getGoalPlan(g.goalId)),
+    preview: () => s.previewEntry({ date: s.today(), type: 'expense', amount: 100, accountId: 'acc_bank', categoryId: 'cat_food' }),
+  })) finite(get(), name);
+};
+
+test('wrong amounts count as 0: no NaN or Infinity, and they never add money', () => {
+  for (const v of [0, B(-500)]) for (const incomeMode of ['regular', 'none'] as const) {
+    const d = flawed(v); d.settings.incomeMode = incomeMode;
+    const s = open(d);
+    readEverything(s);
+    const none = structuredClone(d);
+    none.bills[0]!.amount = 0; none.settings.monthlyTaxReserve = 0; none.goals[1]!.monthlyContribution = 0; none.settings.taxAllowances.shift();
+    assert.equal(s.getSafeToSpend().safeToSpend, open(none).getSafeToSpend().safeToSpend);
+    assert.equal(s.getRunway().days, open(none).getRunway().days);
+    assert.equal(s.getTax().actual.tax, open(none).getTax().actual.tax);
+    const g = s.getGoals()[0]!;
+    assert.deepEqual([g.status, g.percent], ['no_target', 0], 'a goal without an amount is not finished');
+    assert.throws(() => s.closeGoal(g.goalId, { outcome: 'kept' }));
+  }
+});
+
+test('undoing a restore works even when the old data could not have been restored', () => {
+  const d = demo().snapshot();
+  (d.transactions[3] as any).amount = 'x';
+  const s = open(d), undo = s.replaceAll(demo().snapshot());
+  assert.deepEqual(s.check().broken, []);
+  undo();
+  assert.deepEqual(s.snapshot(), d);
 });
 
 test('account summary: all accounts, and shares of the money there is', () => {

@@ -2,11 +2,12 @@
 import { ACCENTS } from '../accents.js';
 import { APP_VERSION, bkkTime, env, isKept, keepStorage, prefs, setPrefs, storage, svc } from '../core.js';
 import { STORAGE_LIMIT, storedData } from '../browser-store.js';
-import { checkData } from '../../src/backup.js';
+import { checkData } from '../../src/check.js';
 import { daysBetween } from '../../src/dates.js';
 import * as U from '../ui.js';
 import { BACKUP_DAYS, showMissed } from './home.js';
 import { figureEm, icon, num, whole, wholeUp } from './parts.js';
+import { canFix, problemList } from './problems.js';
 
 const { $, $$, esc } = U;
 type Acc = ReturnType<typeof svc.getAccountSummary>['accounts'][number];
@@ -22,7 +23,7 @@ export function viewSystem(): string {
   return `<div class="s-page"><div class="eb" aria-hidden="true">// SYSTEM</div><h1 class="sr" tabindex="-1">ระบบ</h1>
     <div id="s-dial"></div>
     <section class="s-chk"><div class="rw"><h2>ตรวจระบบ</h2><span id="s-at" role="status"></span><button class="bt y" data-act="recheck">ตรวจอีกครั้ง</button></div>
-      <ol></ol><div class="s-tape ${prefs.lastBackup === svc.today() ? 'on' : ''}" aria-hidden="true"></div></section>
+      <ol></ol><div id="s-prob"></div><div class="s-tape ${prefs.lastBackup === svc.today() ? 'on' : ''}" aria-hidden="true"></div></section>
     <div class="s-sw">${sw('haptics', prefs.haptics, 'สั่นเมื่อแตะ')}${sw('bootLog', prefs.bootLog !== false, 'สรุปตอนเปิดแอปครั้งแรกของวัน')}</div>
     <div class="hd"><h2>สีของระบบ</h2></div>
     <div class="s-hue" role="group" aria-label="สีของระบบ">${ACCENTS.map(([c, name]) => `<button data-act="hue" data-v="${c}" style="--k:${c}" aria-pressed="${c === accent}" aria-label="${name}">${c === accent ? icon('check') : ''}</button>`).join('')}</div>
@@ -78,18 +79,19 @@ function drawDial() {
 }
 
 // ---------------- system check: every line is read from the data and the browser at that moment ----------------
+const checkSaved = () => { const saved = storedData(storage.ls); return { ...(saved.data ? checkData(saved.data) : svc.check()), size: saved.size }; };
 interface Line { name: string; text: string; state: 'ok' | 'warn' | 'idle'; act?: [act: string, label: string] }
-function lines(): Line[] {
-  const saved = storedData(storage.ls), used = saved.size / STORAGE_LIMIT;
-  const { broken, loose } = saved.data ? checkData(saved.data) : svc.check();
+function lines({ broken, fix, loose, size }: ReturnType<typeof checkSaved>): Line[] {
+  const used = size / STORAGE_LIMIT, wrong = fix.length + loose.length;
   const c = svc.getContents(), days = svc.getDays(), missed = days.filter(d => d.state === 'missed').length;
   const lines = svc.getBudgets().lines, over = lines.filter(l => l.over).length;
   const ago = prefs.lastBackup ? daysBetween(prefs.lastBackup, svc.today()) : undefined;
   const none = !c.transactions;
   return [
-    { name: 'ข้อมูล', text: `${(saved.size / 1024).toFixed(1)} KB จาก 5 MB`, state: used > .8 ? 'warn' : 'ok' },
+    { name: 'ข้อมูล', text: `${(size / 1024).toFixed(1)} KB จาก 5 MB`, state: used > .8 ? 'warn' : 'ok' },
     broken.length ? { name: 'รายการ', text: `ข้อมูลเสีย ${broken.length} จุด`, state: 'warn' }
-      : { name: 'รายการ', text: none ? 'ยังไม่มีรายการ' : `${c.transactions.toLocaleString('en-US')} รายการ อ่านได้ครบ${loose ? ` แต่ ${loose} รายการอ้างถึงบิลหรือเป้าที่ไม่มีแล้ว` : ''}`, state: loose ? 'warn' : none ? 'idle' : 'ok' },
+      : { name: 'รายการ', text: none ? 'ยังไม่มีรายการ' : `${c.transactions.toLocaleString('en-US')} รายการ อ่านได้ครบ`, state: none ? 'idle' : 'ok' },
+    ...(wrong ? [{ name: 'ควรแก้', text: `${wrong} จุด ยอดที่ผิดนับเป็น 0 ไปก่อน`, state: 'warn' } as Line] : []),
     missed ? { name: 'วันที่จด', text: `ลืมจด ${missed} วันในรอบนี้`, state: 'warn', act: ['go-missed', 'ไปจด'] } : { name: 'วันที่จด', text: none ? 'ยังไม่เริ่มจด' : 'ครบทุกวันในรอบนี้', state: none ? 'idle' : 'ok' },
     over ? { name: 'งบ', text: `เกินงบ ${over} หมวด`, state: 'warn', act: ['go-budget', 'ดูงบ'] } : { name: 'งบ', text: lines.length ? 'ทุกหมวดอยู่ในงบ' : 'ยังไม่ตั้งงบ', state: lines.length ? 'ok' : 'idle' },
     { name: 'สำรอง', text: ago === undefined ? 'ยังไม่เคยสำรอง' : ago <= 0 ? 'วันนี้' : `${ago} วันก่อน`, ...(ago === undefined ? { state: none ? 'idle' : 'warn' } : { state: ago > BACKUP_DAYS ? 'warn' : 'ok' }), act: ago !== undefined && ago <= 0 || none ? undefined : ['backup', 'สำรอง'] },
@@ -103,8 +105,12 @@ function drawCheck() {
   const list = $('.s-chk ol');
   if (!list) return;
   const word = { ok: 'ปกติ', warn: 'ควรดู', idle: 'ยังไม่มีข้อมูล' };
+  const found = checkSaved(), { broken } = found, all = [...broken, ...found.fix, ...found.loose];
+  U.keepFocus($('#s-prob')!, () => {
+    $('#s-prob')!.innerHTML = all.length ? `${problemList(all, true)}${broken.length ? `<p class="fine">${broken.every(canFix) ? 'แก้จุดที่เสียก่อน ไฟล์สำรองจึงจะกู้คืนได้' : 'จุดที่ไม่มีปุ่มแก้ แก้ในแอปไม่ได้ ให้กู้คืนจากไฟล์สำรองล่าสุดที่ยังดี'}</p>` : ''}` : '';
+  });
   U.keepFocus(list, () => {
-    list.innerHTML = lines().map(l => `<li class="${l.state}"><i aria-hidden="true"></i><span>${l.name}</span><em>${l.text}<span class="sr"> ${word[l.state]}</span></em>${l.act ? `<button class="bt ${l.state === 'warn' ? 'o' : ''}" data-act="${l.act[0]}">${l.act[1]}</button>` : ''}</li>`).join('');
+    list.innerHTML = lines(found).map(l => `<li class="${l.state}"><i aria-hidden="true"></i><span>${l.name}</span><em>${l.text}<span class="sr"> ${word[l.state]}</span></em>${l.act ? `<button class="bt ${l.state === 'warn' ? 'o' : ''}" data-act="${l.act[0]}">${l.act[1]}</button>` : ''}</li>`).join('');
   });
   $('#s-at')!.textContent = checkedAt;
 }

@@ -9,6 +9,7 @@ import { shouldBoot, showBootLog } from './views/boot.js';
 import { openEditTx, openQuickAdd } from './views/entry.js';
 import { afterGoals, goalAction, goalForm, viewGoals } from './views/goals.js';
 import { afterHome, homeAction, viewHome } from './views/home.js';
+import { problemActions } from './views/problems.js';
 import { afterLedger, ledgerAction, viewLedger } from './views/ledger.js';
 import { onboarding, onboardingActions, onboardingOpen } from './views/onboarding.js';
 import { afterBudget, openPlan, planAction, PLANS, planTop, viewBudget } from './views/plan.js';
@@ -97,7 +98,7 @@ function afterRender(r: Route) {
 const ACTIONS: Record<string, (v: string, d: DOMStringMap) => void> = {
   add: (_, d) => openQuickAdd(d.date ? { date: d.date } : {}),
   'new-bill': () => billForm(), 'new-goal': () => goalForm(),
-  ...systemActions, ...accountActions, ...taxActions, ...backupActions, ...settingsActions, ...onboardingActions,
+  ...systemActions, ...accountActions, ...taxActions, ...backupActions, ...settingsActions, ...onboardingActions, ...problemActions,
 };
 document.addEventListener('click', e => {
   const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-h],[data-tx],[data-pay],[data-plan],[data-bill],[data-g],[data-l],[data-p]');

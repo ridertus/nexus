@@ -15,6 +15,7 @@ let picked = '';
 const opened = new Set<string>();                    // earlier years, and the dropped list, opened by hand
 const goalOf = (id: string) => svc.snapshot().goals.find(g => g.id === id)!;
 const progress = (id: string) => svc.getGoals().find(g => g.goalId === id)!;
+const FAR = 'เกิน 100 ปี';
 /** "มิ.ย. 70" */
 const my = (d: string) => { const p = parseDate(d); return `${U.MON[p.m - 1]} ${String(U.be(p.y)).slice(2)}`; };
 const regular = () => svc.getSettings().incomeMode !== 'none';
@@ -34,11 +35,12 @@ export function viewGoals(): string {
   const deficit = s.deficit ? `<div class="note o">${icon('alert')}<span><b>เงินออมมีน้อยกว่าที่กันไว้ให้เป้า ${num(s.deficit)}</b><br>เงินออมถูกใช้ไปเกินส่วนที่ว่าง โอนเข้าบัญชีออมคืน หรือลดเป้าลง</span><button class="bt o" data-g="refill">โอนคืน</button></div>` : '';
   if (!goals.length) return `${deficit}<div class="p-none"><svg class="p-flat" viewBox="0 0 362 150" aria-hidden="true"><path d="M0 130l60-24 44 12 70-30 60 22 58-16 70 36z" fill="var(--c2)"/><path d="M0 130h362" stroke="var(--l2)" stroke-width="2"/></svg>
       <h2>ยังไม่มีเป้าหมาย</h2><p>ตั้งชื่อ ยอด และเดือนที่อยากได้ แล้วระบบจะบอกว่าต้องออมเดือนละเท่าไร</p><button class="bt y" data-act="new-goal">ตั้งเป้าใหม่</button></div>${free(s)}${history()}`;
-  return `${deficit}<div class="p-gtop"><div class="p-gsel" role="group" aria-label="เลือกเป้าหมาย">${goals.map(g => `<button data-g="pick" data-v="${g.goalId}" aria-pressed="${g.goalId === picked}"><b>${esc(g.name)}</b><small>${g.status === 'done' ? '<span class="good">ครบแล้ว</span>' : `${num(g.saved)} จาก ${num(g.target)}`}</small></button>`).join('')}</div>
+  const at = progress(picked).status;
+  return `${deficit}<div class="p-gtop"><div class="p-gsel" role="group" aria-label="เลือกเป้าหมาย">${goals.map(g => `<button data-g="pick" data-v="${g.goalId}" aria-pressed="${g.goalId === picked}"><b>${esc(g.name)}</b><small>${g.status === 'done' ? '<span class="good">ครบแล้ว</span>' : g.status === 'no_target' ? '<span class="late">ยังไม่มียอดเป้า</span>' : `${num(g.saved)} จาก ${num(g.target)}`}</small></button>`).join('')}</div>
       <button class="p-gadd" data-act="new-goal">${icon('plus')}เป้าใหม่</button></div>
     <svg id="p-mt" role="img"></svg><div id="p-gout"></div>
     <input type="range" id="p-gm" min="0" step="100" aria-label="ยอดออมต่อเดือน"><div id="p-geff"></div>
-    <div class="p-gact">${progress(picked).status === 'done' ? '' : '<button class="bt" data-g="top">เติมเงิน</button>'}<button class="bt" data-g="edit">แก้ไข</button><button class="bt ${progress(picked).status === 'done' ? 'y' : ''}" data-g="close">จบเป้านี้</button></div>${free(s)}${history()}`;
+    <div class="p-gact">${at === 'done' || at === 'no_target' ? '' : '<button class="bt" data-g="top">เติมเงิน</button>'}<button class="bt ${at === 'no_target' ? 'y' : ''}" data-g="edit">แก้ไข</button><button class="bt ${at === 'done' ? 'y' : ''}" data-g="close">จบเป้านี้</button></div>${free(s)}${history()}`;
 }
 const free = (s: ReturnType<typeof svc.getSavings>) => `<div class="li p-free">${icon('savings')}<span class="tx"><b>เงินออมที่ยังไม่มีเป้า</b><small>จากเงินออมทั้งหมด ${num(s.total)}${s.held ? ` กันไว้ให้เป้าที่เก็บครบ ${num(s.held)}` : ''}</small></span><strong>${num(s.unassigned)}</strong></div>`;
 
@@ -63,23 +65,25 @@ function draw(monthly?: number) {
   const look = (s: typeof svc) => ({ goal: s.snapshot().goals.find(g => g.id === picked)!, g: s.getGoals().find(g => g.goalId === picked)!, plan: s.getGoalPlan(picked), safe: s.getSafeToSpend() });
   const { goal, g, plan, safe } = monthly === undefined ? look(svc) : svc.whatIf(s => { s.updateGoal(picked, { monthlyContribution: monthly }); return look(s); });
   width = innerWidth;
-  const { span, max } = scaleOf(goal, plan), m = goal.monthlyContribution, done = g.status === 'done', late = g.status === 'behind';
-  const when = g.projectedDate ? my(g.projectedDate) : '';
+  const { span, max } = scaleOf(goal, plan), m = Math.max(0, goal.monthlyContribution), done = g.status === 'done', none = g.status === 'no_target', late = g.status === 'behind';
+  const when = g.projectedDate ? my(g.projectedDate) : m ? FAR : '';
   const svg = $('#p-mt')!;
-  svg.setAttribute('aria-label', `${goal.name} เก็บได้ ${num(g.saved)} จาก ${num(g.target)} บาท ${Math.floor(g.percent)}%${done ? '' : when ? ` ครบราว ${when}` : ' ยังไม่ตั้งยอดออม'}${goal.targetDate ? ` กำหนด ${my(goal.targetDate)}` : ''}`);
-  svg.innerHTML = mountain(svg.clientWidth, { q: g.saved / g.target, target: g.target, x: done || plan.months === null ? .6 : Math.max(.14, plan.months / span), faded: plan.months === null, late, span,
+  svg.setAttribute('aria-label', `${goal.name} เก็บได้ ${num(g.saved)} จาก ${num(g.target)} บาท ${Math.floor(g.percent)}%${done ? '' : none ? ' ยังไม่มียอดเป้าหมาย' : when ? ` ครบราว ${when}` : ' ยังไม่ตั้งยอดออม'}${goal.targetDate ? ` กำหนด ${my(goal.targetDate)}` : ''}`);
+  svg.innerHTML = mountain(svg.clientWidth, { q: none ? 0 : g.saved / g.target, target: g.target, x: done || none || plan.months === null ? .6 : Math.max(.14, plan.months / span), faded: none || plan.months === null, late, span,
     deadline: goal.targetDate && !done ? { x: Math.min(1, Math.max(0, plan.deadline! / span)), text: my(goal.targetDate) } : undefined });
 
   const input = $<HTMLInputElement>('#p-gm')!;
-  input.hidden = done;
+  input.hidden = done || none;
   input.max = String(Math.round(max / 100));
   if (monthly === undefined) input.value = String(m / 100);
   input.style.setProperty('--p', `${m / max * 100}%`);
   input.setAttribute('aria-valuetext', m ? `เดือนละ ${num(m)} บาท ครบ ${when}` : 'ไม่ได้ตั้งยอดออม');
   $('#p-gout')!.innerHTML = done ? `<div><span>เก็บได้</span><b class="good">${num(g.saved)}</b></div><div><span>ถึงยอดเขาแล้ว</span></div>`
+    : none ? `<div><span>เก็บได้</span><b>${num(g.saved)}</b></div><div><span>ยอดเป้าหมาย</span><b class="late">${num(goal.target)}</b></div>`
     : `<div><span>ออมเดือนละ</span><b>${num(m)}</b></div>${m ? `<div><span>ครบเป้า</span><b class="when ${late ? 'late' : 'good'}">${when}</b></div>` : ''}${late && plan.suggested > m ? `<button class="bt" data-g="fit" data-v="${plan.suggested}">ให้ทัน ${num(plan.suggested)}</button>` : ''}`;
   const outside = g.saved - g.inSavings;
   $('#p-geff')!.innerHTML = (done ? '<p>ครบแล้ว จบเป้านี้เพื่อเก็บเข้าประวัติ และเลิกกันเงินออมให้เป้านี้</p>'
+    : none ? '<p class="late">เป้านี้ยังไม่มียอดที่ต้องใช้ กดแก้ไขแล้วใส่ยอด จะได้รู้ว่าครบเมื่อไร</p>'
     : !m ? '<p>ยังไม่ตั้งยอดออม เลื่อนแถบเพื่อดูว่าจะครบเมื่อไร</p>'
     : regular() ? `<p>ถ้าออมเท่านี้ ${safeText(safe)}</p>` : '')
     + (late && plan.suggested <= m ? `<p class="late">${plan.deadline! < 0 ? 'เลยกำหนดแล้ว' : 'เหลือเวลาไม่ถึง 1 เดือน'} เติมอีก ${num(plan.left)} ให้ครบ หรือแก้วันที่</p>` : '')
@@ -124,7 +128,7 @@ function history(): string {
 const change = (name: string, before: number, after: number) => `<div class="kv2"><span>${name}</span><b>${before === after ? `${num(after)} <small>เท่าเดิม</small>` : `<small>${num(before)} →</small> ${num(after)}`}</b></div>`;
 const shortNote = (deficit: number) => deficit ? `<p class="late">เงินออมจะน้อยกว่าที่กันไว้ให้เป้า ${num(deficit)}</p>` : '';
 
-function oldGoal(id: string) {
+export function oldGoal(id: string) {
   const g = goalOf(id), c = g.closed, before = svc.getSavings(), after = svc.whatIf(s => { s.reopenGoal(id); return s.getSavings(); });
   const kv = (k: string, v: string) => `<div class="kv2"><span>${k}</span><b>${v}</b></div>`;
   const el = U.openSheet({
@@ -179,7 +183,7 @@ export function goalForm(id?: string) {
       const out = $('.p-out', el)!;
       if (!target) { out.innerHTML = '<p>ใส่ยอดเงิน แล้วจะคำนวณให้ว่าต้องออมเดือนละเท่าไร</p>'; return target === null ? 'ยอดเงินไม่ถูกต้อง' : 'ใส่ยอดเงินที่ต้องใช้'; }
       start = from ?? 0;
-      const monthly = g && g.target === target && g.targetDate === date ? g.monthlyContribution : svc.getSuggestedMonthly(target - saved - start, date);
+      const monthly = g && g.target === target && g.targetDate === date ? Math.max(0, g.monthlyContribution) : svc.getSuggestedMonthly(target - saved - start, date);
       next = { name: text(el, 'g-name'), target, monthlyContribution: monthly, targetDate: date };
       const tooMuch = from === null || start > unassigned;
       if (!tooMuch) {
@@ -188,7 +192,7 @@ export function goalForm(id?: string) {
           return { p: s.getGoals().find(x => x.goalId === goal.id)!, safe: s.getSafeToSpend() };
         });
         const enough = r.p.status === 'done';
-        out.innerHTML = `<p>ออมเดือนละ</p><strong>${num(monthly)}</strong><p>${enough ? 'เงินพอแล้ว ไม่ต้องออมเพิ่ม' : !monthly ? 'ยังไม่ตั้งยอดออม ปรับได้จากแถบเลื่อน' : `ครบราว ${my(r.p.projectedDate!)} ปรับทีหลังได้`}</p>${regular() && !enough ? `<p>${safeText(r.safe)}</p>` : ''}`;
+        out.innerHTML = `<p>ออมเดือนละ</p><strong>${num(monthly)}</strong><p>${enough ? 'เงินพอแล้ว ไม่ต้องออมเพิ่ม' : !monthly ? 'ยังไม่ตั้งยอดออม ปรับได้จากแถบเลื่อน' : `ครบราว ${r.p.projectedDate ? my(r.p.projectedDate) : FAR} ปรับทีหลังได้`}</p>${regular() && !enough ? `<p>${safeText(r.safe)}</p>` : ''}`;
       } else out.innerHTML = '';
       return !next.name ? 'ใส่ชื่อเป้าหมาย' : tooMuch ? `เงินออมที่ยังไม่มีเป้ามี ${num(unassigned)}` : '';
     },
@@ -196,7 +200,7 @@ export function goalForm(id?: string) {
       const r = guard(() => g ? svc.updateGoal(g.id, next) : svc.addGoal(next, start));
       if (!r) return false;
       picked = r.id;
-      if (g) U.toast('แก้ไขเป้าแล้ว', { undo: () => { if (tryDo(() => svc.updateGoal(g.id, { name: g.name, target: g.target, monthlyContribution: g.monthlyContribution, targetDate: g.targetDate }))) env.render(); } });
+      if (g) U.toast('แก้ไขเป้าแล้ว', g.target <= 0 || g.monthlyContribution < 0 ? {} : { undo: () => { if (tryDo(() => svc.updateGoal(g.id, { name: g.name, target: g.target, monthlyContribution: g.monthlyContribution, targetDate: g.targetDate }))) env.render(); } });
       else U.toast(`ตั้งเป้า ${r.name} แล้ว`, { undo: () => { if (tryDo(() => svc.removeGoal(r.id))) env.render(); } });
       return true;
     },
@@ -247,7 +251,7 @@ function topUp() {
 function closeForm() {
   const id = picked, g = goalOf(id), p = progress(id), before = svc.getSavings(), safe0 = svc.getSafeToSpend();
   const banks = svc.getAccounts().filter(a => !a.spendable), cats = svc.getCategories().filter(c => c.kind === 'expense');
-  const full = p.saved >= p.target, room = p.inSavings + before.unassigned;
+  const full = p.target > 0 && p.saved >= p.target, room = p.inSavings + before.unassigned;
   let how: CloseGoalInput['outcome'] = full && room >= p.target ? 'bought_from_savings' : full ? 'kept' : 'bought_elsewhere';
   let acc = [...banks].sort((a, b) => b.balance - a.balance)[0]?.id, cat = (cats.find(c => c.id === 'cat_shopping') ?? cats[0])?.id, input: CloseGoalInput;
   form({
