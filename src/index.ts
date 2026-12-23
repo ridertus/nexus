@@ -8,6 +8,7 @@ export { calculateSafeToSpend, type SafeToSpendResult } from './engines/safe-to-
 export { calculateBudgets, calculateGoals, calculateCashFlow } from './engines/budget-goals.js';
 export { calculateSavings, type SavingsResult } from './engines/savings.js';
 export { calculateDays, calculateToday, dayScale, type DaySummary, type TodaySummary, type DayState } from './engines/days.js';
+export { previewEntry, type EntryPreview, type PreviewInput } from './engines/preview.js';
 export { estimateTax, computeTax, progressiveTax, rulesFor, type TaxRules } from './engines/tax.js';
 export { nexusTools, runNexusTool, runNexusToolSafe } from './ai-tools.js';
 export { calculateRunway, type RunwayResult } from './engines/runway.js';

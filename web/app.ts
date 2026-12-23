@@ -5,6 +5,8 @@ import { defaultData } from '../src/seed.js';
 import { daysBetween, parseDate } from '../src/dates.js';
 import { cycleAt, cycleLabel, env, firstRun, guard, maps, prefs, prevDay, setPrefs, storage, svc, tryDo } from './core.js';
 import { drawTopo } from './topo.js';
+import { openEditTx, openQuickAdd } from './views/entry.js';
+import { amountDisplay, bindKeypad, evalExpr, keypadHtml } from './keypad.js';
 import { afterHome, homeAction, viewHome } from './views/home.js';
 import { catIcon, accIcon, ICON_CHOICES } from './icons.js';
 import { loadDemo } from './demo.js';
@@ -118,19 +120,8 @@ function render() {
     home: () => ['', viewHome()], ledger: viewLedger, plan: () => viewPlan(r.sub), more: () => viewMore(r.sub),
   };
   const [head, body] = (views[r.page] ?? views.home!)();
-  const focus = focusKey();
   $('#topbar')!.innerHTML = topbar();
-  $('#view')!.innerHTML = head + body;
-  afterRender(r);
-  if (focus) $('#view')!.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
-}
-/** Selector for the focused control inside the page, so a re-render can put focus back on it. */
-function focusKey(): string | null {
-  const a = document.activeElement;
-  if (!a || !$('#view')!.contains(a) || a.id === 'view') return null;
-  if (a.id) return `#${CSS.escape(a.id)}`;
-  const data = [...a.attributes].filter(x => x.name.startsWith('data-'));
-  return data.length ? a.tagName.toLowerCase() + data.map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join('') : null;
+  U.keepFocus($('#view')!, () => { $('#view')!.innerHTML = head + body; afterRender(r); });
 }
 // Top bar: name, the cycle and Bangkok time.
 const bkkTime = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
@@ -512,191 +503,6 @@ function rulesBrackets() {
   const B = [0, 150000, 300000, 500000, 750000, 1000000, 2000000, 5000000];
   const R = [0, .05, .1, .15, .2, .25, .3, .35];
   return B.map((b, i) => ({ label: i < B.length - 1 ? `${(b ? b + 1 : 0).toLocaleString()} – ${B[i + 1]!.toLocaleString()}` : `${(b + 1).toLocaleString()} ขึ้นไป`, rate: R[i]! }));
-}
-
-// ------------------------------------------------------------------ KEYPAD (shared)
-function keypadHtml(saveLabel: string) {
-  const k = (v: string, label = v, cls = '') => `<button type="button" class="${cls}" data-k="${v}" aria-label="${v === 'bs' ? 'ลบ' : v === '+' ? 'บวก' : label}">${label}</button>`;
-  return `<div class="keypad" role="group" aria-label="แป้นตัวเลข">
-    ${k('1')}${k('2')}${k('3')}${k('bs', ic('backspace'), 'op')}
-    ${k('4')}${k('5')}${k('6')}${k('+', '+', 'op')}
-    ${k('7')}${k('8')}${k('9')}<button type="button" class="save" data-k="ok" disabled>${saveLabel}</button>
-    ${k('.')}${k('0')}${k('00')}
-  </div>`;
-}
-/** Expression like "60+45.5" → satang, or null if empty/invalid. */
-function evalExpr(expr: string): number | null {
-  if (!expr) return null;
-  const parts = expr.split('+').filter(Boolean);
-  try { return parts.reduce((a, p) => a + parseBaht(p), 0); } catch { return null; }
-}
-function pressKey(expr: string, k: string): string {
-  const parts = expr.split('+');
-  const cur = parts[parts.length - 1]!;
-  if (k === 'bs') return expr.slice(0, -1);
-  if (k === '+') return !cur ? expr : expr + '+';
-  if (k === '.') return cur.includes('.') ? expr : expr + (cur ? '.' : '0.');
-  if (/\.\d{2}$/.test(cur)) return expr;                     // max 2 decimals
-  if (cur.replace('.', '').length >= 9) return expr;          // sane max
-  if (cur === '0' && k !== '.') return expr.slice(0, -1) + (k === '00' ? '0' : k);
-  if (!cur && k === '00') return expr + '0';
-  return expr + k;
-}
-function fmtTyped(part: string) {
-  const [i = '', d] = part.split('.');
-  return Number(i || '0').toLocaleString('en-US') + (d !== undefined ? '.' + d : '');
-}
-function amountDisplay(expr: string) {
-  const v = evalExpr(expr);
-  const plus = expr.includes('+');
-  const shown = !expr ? '0' : plus ? (() => { const p = U.bahtParts(v ?? 0); return p.int + p.dec; })() : fmtTyped(expr);
-  return {
-    html: `<span class="cur">฿</span><span class="v ${expr ? '' : 'ph'}">${shown}</span>`,
-    expr: plus ? `${expr.replace(/\+/g, ' + ')} = ${baht(v ?? 0)}` : '',
-    value: v,
-  };
-}
-function bindKeypad(root: HTMLElement, get: () => string, set: (s: string) => void, onOk: () => void) {
-  root.querySelectorAll<HTMLButtonElement>('[data-k]').forEach(b => b.addEventListener('click', () => {
-    const k = b.dataset.k!;
-    U.buzz(5);
-    if (k === 'ok') return onOk();
-    set(pressKey(get(), k));
-  }));
-}
-
-// ------------------------------------------------------------------ QUICK ADD
-type QA = { type: Transaction['type']; expr: string; categoryId?: string; accountId: string; toAccountId?: string; note: string; date: string; editId?: string };
-let qa: QA | null = null;
-
-function frequentCombos(type: Transaction['type']) {
-  const since = prevDay(addDaysStr(svc.today(), -60));
-  const counts = new Map<string, { n: number; t: Transaction }>();
-  for (const t of svc.getTransactions({ from: since, type })) {
-    if (t.billId || t.goalId || t.goalPurchaseId || t.type === 'transfer') continue;
-    const k = `${t.categoryId}|${t.accountId}|${t.amount}|${t.note ?? ''}`;
-    const c = counts.get(k); if (c) c.n++; else counts.set(k, { n: 1, t });
-  }
-  return [...counts.values()].filter(c => c.n >= 2).sort((a, b) => b.n - a.n).slice(0, 6).map(c => c.t);
-}
-function addDaysStr(d: string, n: number) { const p = parseDate(d); return new Date(Date.UTC(p.y, p.m - 1, p.d + n)).toISOString().slice(0, 10); }
-function catOrder(kind: Category['kind']) {
-  const since = addDaysStr(svc.today(), -60);
-  const freq = new Map<string, number>();
-  for (const t of svc.getTransactions({ from: since, type: kind })) if (t.categoryId) freq.set(t.categoryId, (freq.get(t.categoryId) ?? 0) + 1);
-  return svc.getCategories().filter(c => c.kind === kind).sort((a, b) => (freq.get(b.id) ?? 0) - (freq.get(a.id) ?? 0));
-}
-
-function openQuickAdd(init: Partial<QA> = {}) {
-  const accs = svc.getAccounts();
-  const def = accs.find(a => a.id === prefs.lastAccount && a.spendable) ?? accs.find(a => a.spendable) ?? accs[0]!;
-  qa = { type: 'expense', expr: '', accountId: def.id, note: '', date: svc.today(), ...init };
-  const editing = !!qa.editId;
-  const el = U.openSheet({
-    label: editing ? 'แก้ไขรายการ' : 'จดรายการ',
-    head: `<div class="segctl" style="flex:1" role="group" aria-label="ประเภทรายการ">${(['expense', 'income', 'transfer'] as const).map(t => `<button data-qtype="${t}" aria-pressed="${qa!.type === t}">${{ expense: 'จ่าย', income: 'รับ', transfer: 'โอน' }[t]}</button>`).join('')}</div>`,
-    body: `<div id="qa-body"></div>`,
-    keypad: keypadHtml(''),
-    cls: 'qa',
-    onClose: () => { qa = null; },
-  });
-  el.querySelectorAll<HTMLButtonElement>('[data-qtype]').forEach(b => b.addEventListener('click', () => {
-    qa!.type = b.dataset.qtype as QA['type'];
-    if (qa!.type === 'transfer') { qa!.categoryId = undefined; qa!.toAccountId = accs.find(a => a.id !== qa!.accountId && !a.spendable)?.id ?? accs.find(a => a.id !== qa!.accountId)?.id; }
-    else { const c = qa!.categoryId ? svc.getCategories().find(x => x.id === qa!.categoryId) : undefined; if (c && c.kind !== qa!.type) qa!.categoryId = undefined; }
-    el.querySelectorAll('[data-qtype]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-    drawQA();
-  }));
-  bindKeypad(el, () => qa!.expr, s => { qa!.expr = s; drawAmount(); }, saveQA);
-  drawQA();
-}
-
-function drawAmount() {
-  const el = U.sheetEl(); if (!el || !qa) return;
-  const d = amountDisplay(qa.expr);
-  $('#qa-amt', el)!.innerHTML = d.html;
-  $('#qa-expr', el)!.textContent = d.expr;
-  const ok = !!d.value && d.value > 0 && (qa.type === 'transfer' ? !!qa.toAccountId && qa.toAccountId !== qa.accountId : !!qa.categoryId);
-  const btn = $('[data-k="ok"]', el) as HTMLButtonElement;
-  btn.disabled = !ok;
-  btn.innerHTML = `${qa.editId ? 'บันทึก' : 'บันทึก'}${d.value ? `<small>${baht(d.value)}</small>` : ''}`;
-  const hint = !d.value ? 'ใส่จำนวนเงิน' : qa.type === 'transfer' ? (ok ? '' : 'เลือกบัญชีปลายทาง') : (qa.categoryId ? '' : 'เลือกหมวด');
-  $('#qa-hint', el)!.textContent = hint;
-}
-
-function drawQA() {
-  const el = U.sheetEl(); if (!el || !qa) return;
-  const accs = svc.getAccounts();
-  const combos = !qa.editId && qa.type !== 'transfer' ? frequentCombos(qa.type) : [];
-  const m = maps();
-  const today = svc.today(), yest = prevDay(today);
-  const accChips = (sel: string | undefined, attr: string, exclude?: string) => `<div class="chips">${accs.filter(a => a.id !== exclude).map(a => `<button class="chip" ${attr}="${a.id}" aria-pressed="${sel === a.id}">${ic(accIcon(a.kind))}${esc(a.name)}</button>`).join('')}</div>`;
-  $('#qa-body', el)!.innerHTML = `
-    <div class="qa-amt" id="qa-amt" aria-live="polite"></div><div class="qa-expr" id="qa-expr"></div>
-    ${combos.length ? `<div class="qa-lab"><span>ใช้บ่อย — แตะเพื่อกรอกให้</span></div><div class="chips">${combos.map((t, i) => `<button class="chip" data-combo="${i}">${ic(catIcon(m.cats.get(t.categoryId!) ?? { id: '', name: '', kind: t.type }))}${esc(t.note || m.cats.get(t.categoryId!)?.name || '')} <span class="num">${baht(t.amount)}</span></button>`).join('')}</div>` : ''}
-    ${qa.type === 'transfer'
-      ? `<div class="qa-lab"><span>จากบัญชี</span></div>${accChips(qa.accountId, 'data-qacc')}<div class="qa-lab"><span>ไปบัญชี</span></div>${accChips(qa.toAccountId, 'data-qto', qa.accountId)}`
-      : `<div class="qa-lab"><span>หมวด</span><a href="#more-categories" data-close-link style="color:var(--ink-2)">จัดการหมวด</a></div>
-         <div class="cat-grid">${catOrder(qa.type as Category['kind']).map(c => `<button class="cat" data-qcat="${c.id}" aria-pressed="${qa!.categoryId === c.id}">${ic(catIcon(c))}<span>${esc(c.name)}</span></button>`).join('')}</div>
-         <div class="qa-lab"><span>${qa.type === 'income' ? 'เข้าบัญชี' : 'จ่ายจาก'}</span></div>${accChips(qa.accountId, 'data-qacc')}`}
-    <div class="qa-lab"><span>วันที่</span></div>
-    <div class="chips"><button class="chip" data-qdate="${today}" aria-pressed="${qa.date === today}">วันนี้</button><button class="chip" data-qdate="${yest}" aria-pressed="${qa.date === yest}">เมื่อวาน</button>
-      <label class="chip" aria-pressed="${qa.date !== today && qa.date !== yest}" style="position:relative">${ic('calendar')}${qa.date !== today && qa.date !== yest ? U.dMed(qa.date) : 'เลือกวัน'}<input type="date" id="qa-date" value="${qa.date}" max="${today}" style="position:absolute;inset:0;opacity:0"></label></div>
-    <label class="field" style="margin:12px 0 0"><span class="sr">โน้ต</span><input id="qa-note" value="${esc(qa.note)}" placeholder="โน้ต (ไม่บังคับ) เช่น ข้าวมันไก่" maxlength="80" enterkeyhint="done" autocomplete="off"></label>
-    ${qa.editId ? `<button class="btn danger block" data-qvoid style="margin-top:12px">ยกเลิกรายการนี้</button>` : ''}
-    <div class="qa-hint" id="qa-hint"></div><div class="kbd-hint">พิมพ์ตัวเลขได้เลย · Enter = บันทึก · Esc = ปิด</div>`;
-  const b = $('#qa-body', el)!;
-  b.querySelectorAll<HTMLButtonElement>('[data-qcat]').forEach(x => x.addEventListener('click', () => { qa!.categoryId = x.dataset.qcat; b.querySelectorAll('[data-qcat]').forEach(y => y.setAttribute('aria-pressed', String(y === x))); drawAmount(); }));
-  b.querySelectorAll<HTMLButtonElement>('[data-qacc]').forEach(x => x.addEventListener('click', () => { qa!.accountId = x.dataset.qacc!; if (qa!.toAccountId === qa!.accountId) qa!.toAccountId = undefined; drawQA(); }));
-  b.querySelectorAll<HTMLButtonElement>('[data-qto]').forEach(x => x.addEventListener('click', () => { qa!.toAccountId = x.dataset.qto; drawQA(); }));
-  b.querySelectorAll<HTMLButtonElement>('[data-qdate]').forEach(x => x.addEventListener('click', () => { qa!.date = x.dataset.qdate!; drawQA(); }));
-  b.querySelectorAll<HTMLButtonElement>('[data-combo]').forEach(x => x.addEventListener('click', () => {
-    const t = combos[Number(x.dataset.combo)]!;
-    Object.assign(qa!, { expr: String(t.amount / 100), categoryId: t.categoryId, accountId: t.accountId, note: t.note ?? '' });
-    U.buzz(8); drawQA();
-  }));
-  $('#qa-date', b)?.addEventListener('change', e => { const v = (e.target as HTMLInputElement).value; if (v) { qa!.date = v; drawQA(); } });
-  $('#qa-note', b)!.addEventListener('input', e => { qa!.note = (e.target as HTMLInputElement).value; });
-  $('#qa-note', b)!.addEventListener('keydown', e => { if (e.key === 'Enter') { (e.target as HTMLInputElement).blur(); } });
-  b.querySelector('[data-close-link]')?.addEventListener('click', () => U.closeSheet());
-  b.querySelector('[data-qvoid]')?.addEventListener('click', () => { const id = qa!.editId!; U.closeSheet(); voidTx(id); });
-  drawAmount();
-}
-
-function saveQA() {
-  if (!qa) return;
-  const amount = evalExpr(qa.expr);
-  if (!amount) return;
-  const input = { type: qa.type, amount, accountId: qa.accountId, toAccountId: qa.type === 'transfer' ? qa.toAccountId : undefined, categoryId: qa.type === 'transfer' ? undefined : qa.categoryId, note: qa.note.trim() || undefined, date: qa.date };
-  const editId = qa.editId;
-  const t = guard(() => editId
-    ? svc.updateTransaction(editId, { ...input, toAccountId: input.toAccountId ?? (null as any), categoryId: input.categoryId ?? (null as any), note: input.note ?? (null as any) })
-    : svc.addTransaction(input));
-  if (!t) return;
-  setPrefs({ lastAccount: qa.accountId });
-  U.buzz(15);
-  U.closeSheet();
-  const c = t.categoryId ? svc.getCategories(true).find(x => x.id === t.categoryId) : undefined;
-  const sign = t.type === 'expense' ? '−' : t.type === 'income' ? '+' : '';
-  render();
-  if (editId) U.toast('แก้ไขแล้ว');
-  else U.toast(`บันทึก ${sign}${baht(t.amount)}${c ? ' · ' + c.name : ''}`, { undo: () => { svc.voidTransaction(t.id, 'undo'); render(); U.toast('เลิกทำแล้ว'); } });
-}
-
-function voidTx(id: string) {
-  if (!tryDo(() => svc.voidTransaction(id))) return;
-  render();
-  U.toast('ยกเลิกรายการแล้ว', { undo: () => { if (tryDo(() => svc.unvoidTransaction(id))) render(); } });
-}
-
-function openEditTx(id: string) {
-  const t = svc.getTransactions({ includeVoided: true }).find(x => x.id === id);
-  if (!t) return;
-  if (t.voided) {
-    U.confirmSheet({ title: 'รายการที่ยกเลิกแล้ว', body: `${esc(t.note ?? '')} ${baht(t.amount)} — นำกลับมาใช้?`, ok: 'นำกลับมา', onOk: () => { if (tryDo(() => svc.unvoidTransaction(id))) { render(); U.toast('นำกลับมาแล้ว'); } } });
-    return;
-  }
-  openQuickAdd({ type: t.type, expr: String(t.amount / 100), categoryId: t.categoryId, accountId: t.accountId, toAccountId: t.toAccountId, note: t.note ?? '', date: t.date, editId: t.id });
 }
 
 // ------------------------------------------------------------------ AMOUNT PROMPT (keypad sheet)

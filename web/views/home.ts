@@ -3,32 +3,16 @@ import type { Transaction } from '../../src/types.js';
 import { dayScale, type DaySummary } from '../../src/engines/days.js';
 import type { UpcomingBill } from '../../src/engines/safe-to-spend.js';
 import { daysBetween, parseDate } from '../../src/dates.js';
-import { catIcon } from '../icons.js';
 import { env, isNoData, maps, nextDay, prefs, storage, svc, tryDo } from '../core.js';
 import * as U from '../ui.js';
+import { dayName, figure, icon, num, txText, whole, wholeUp } from './parts.js';
 
-const { $, esc, ic } = U;
-/** Plain figure with a real minus sign; decimals only when there are any. */
-const num = (s: number) => U.baht(s).replace('฿', '');
-/** Whole baht, rounded down: never promise more than there is. */
-const whole = (s: number) => Math.floor(s / 100).toLocaleString('en-US').replace('-', '−');
-
+const { $, esc } = U;
 /** The picked day. null = follow today. */
 let picked: string | null = null;
 function selected(days: DaySummary[]): DaySummary {
   return days.find(d => d.date === picked) ?? days.find(d => d.state === 'today')!;
 }
-/** Fixed-width figure. Screen readers get the text once, not digit by digit. */
-function figure(text: string, sr: string, cls = '') {
-  const em = [...text].reduce((n, c) => n + (/[,.]/.test(c) ? .3 : .62), 0);
-  return `<span class="nu ${cls}" style="--n:${em.toFixed(2)}" aria-hidden="true">${[...text].map(c => `<i${/[,.]/.test(c) ? ' class="p"' : ''}>${c}</i>`).join('')}</span><span class="sr">${esc(sr)}</span>`;
-}
-
-const dayName = (d: string) => {
-  const h = U.dHeader(d, svc.today());
-  return h === 'วันนี้' || h === 'เมื่อวาน' ? `${h} ${U.dShort(d)}` : h;
-};
-
 export function viewHome(): string {
   const today = svc.today();
   const days = svc.getDays();
@@ -52,7 +36,7 @@ export function viewHome(): string {
 function safeFigure() {
   const s = svc.getSafeToSpend();
   const short = s.shortfall > 0;
-  const text = short ? '−' + Math.ceil(s.shortfall / 100).toLocaleString('en-US') : whole(s.safeToSpend);
+  const text = short ? '−' + wholeUp(s.shortfall) : whole(s.safeToSpend);
   return `<section class="h-safe"><h1 tabindex="-1">${short ? 'เงินไม่พอสำหรับที่กันไว้' : 'ใช้ได้อีกในรอบนี้'}</h1>
     <div class="h-big">${figure(text, short ? `ขาด ${num(s.shortfall)} บาท` : `${num(s.safeToSpend)} บาท`, short ? 'short' : '')}
       <span class="out" aria-hidden="true">${s.daysLeft}D</span><span class="sr">เหลืออีก ${s.daysLeft} วันรวมวันนี้</span></div>
@@ -140,13 +124,8 @@ function drawDay() {
 }
 
 function txLine(t: Transaction, m: ReturnType<typeof maps>) {
-  const c = t.categoryId ? m.cats.get(t.categoryId) : undefined;
-  const from = m.accs.get(t.accountId)?.name ?? '';
-  const goal = t.goalId ? svc.snapshot().goals.find(g => g.id === t.goalId)?.name : undefined;
-  const name = t.type === 'transfer' ? (goal ? `ออม ${goal}` : t.note || 'โอนระหว่างบัญชี') : t.note || c?.name || 'ไม่มีชื่อ';
-  const sub = t.type === 'transfer' ? `${from} → ${m.accs.get(t.toAccountId ?? '')?.name ?? ''}` : `${c?.name ?? ''} · ${from}`;
-  return `<button class="li" data-tx="${t.id}">${ic(t.type === 'transfer' ? 'transfer' : c ? catIcon(c) : 'other').replace('<svg', '<svg class="i"')}
-    <span class="tx"><b>${esc(name)}</b><small>${esc(sub)}${t.source === 'ai' ? ' · AI' : ''}</small></span>
+  const x = txText(t, m);
+  return `<button class="li" data-tx="${t.id}">${icon(x.icon)}<span class="tx"><b>${esc(x.name)}</b><small>${esc(x.sub)}</small></span>
     <strong class="${t.type === 'income' ? 'in' : ''}">${t.type === 'income' ? '+' : ''}${num(t.amount)}</strong></button>`;
 }
 
@@ -154,7 +133,7 @@ function txLine(t: Transaction, m: ReturnType<typeof maps>) {
 function todayCard() {
   const t = svc.getToday(), over = t.left < 0;
   const avg = svc.getSettings().incomeMode === 'none';
-  const abs = over ? Math.ceil(-t.left / 100).toLocaleString('en-US') : whole(t.left);
+  const abs = over ? wholeUp(-t.left) : whole(t.left);
   const label = avg ? (over ? 'บาท เกินค่าเฉลี่ย' : 'บาท ก่อนถึงค่าเฉลี่ย') : over ? 'บาท เกินวันนี้' : 'บาท ใช้ได้อีกวันนี้';
   const ratio = t.allowance ? Math.min(1, t.spent / t.allowance) : t.spent ? 1 : 0;
   return `<div class="pan key cut"><span class="eb" aria-hidden="true">01 / TODAY</span>
@@ -245,8 +224,8 @@ function budgetWarning() {
   const now = over.filter(l => l.over).length, soon = over.length - now;
   const title = now ? `เกินงบ ${now} หมวด${soon ? ` อาจเกินอีก ${soon}` : ''}` : `งบอาจไม่พอ ${soon} หมวด`;
   const rest = over.length - 2;
-  return `<a class="li h-bud" href="#plan-budget">${ic('alert').replace('<svg', '<svg class="i"')}
-    <span class="tx"><b>${title}</b><small>${over.slice(0, 2).map(l => esc(text(l))).join('<br>')}${rest > 0 ? `<br>และอีก ${rest} หมวด` : ''}</small></span>${ic('chevron').replace('<svg', '<svg class="i"')}</a>`;
+  return `<a class="li h-bud" href="#plan-budget">${icon('alert')}
+    <span class="tx"><b>${title}</b><small>${over.slice(0, 2).map(l => esc(text(l))).join('<br>')}${rest > 0 ? `<br>และอีก ${rest} หมวด` : ''}</small></span>${icon('chevron')}</a>`;
 }
 
 // ---------------- events ----------------

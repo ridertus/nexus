@@ -55,6 +55,18 @@ export function relDays(n: number) {
   return n > 0 ? `อีก ${n} วัน` : `เลยมา ${-n} วัน`;
 }
 
+/** Redraw part of the page and put focus back on the same control (matched by id or data attributes). */
+export function keepFocus(root: HTMLElement, draw: () => void) {
+  const a = document.activeElement;
+  let key: string | null = null;
+  if (a && a !== root && root.contains(a)) {
+    const data = [...a.attributes].filter(x => x.name.startsWith('data-'));
+    key = a.id ? `#${CSS.escape(a.id)}` : data.length ? a.tagName.toLowerCase() + data.map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join('') : null;
+  }
+  draw();
+  if (key) root.querySelector<HTMLElement>(key)?.focus({ preventScroll: true });
+}
+
 // ---------------- prefs ----------------
 export interface Prefs {
   theme: 'auto' | 'light' | 'dark';
@@ -124,6 +136,7 @@ let current: { el: HTMLElement; scrim: HTMLElement; onClose?: () => void; prevFo
 export interface SheetOpts { title?: string; head?: string; body: string; foot?: string; keypad?: string; cls?: string; onClose?: () => void; label?: string }
 export function openSheet(o: SheetOpts): HTMLElement {
   closeSheet(true);
+  if (o.keypad) $('#toast')?.classList.remove('on');   // it would cover the keys
   const scrim = document.createElement('div');
   scrim.className = 'scrim';
   const el = document.createElement('div');
@@ -135,11 +148,21 @@ export function openSheet(o: SheetOpts): HTMLElement {
     <div class="sheet-h">${o.head ?? `<h3>${esc(o.title ?? '')}</h3>`}<button class="icon-btn" data-close aria-label="ปิด">${ic('close')}</button></div>
     <div class="sheet-b">${o.body}</div>
     ${o.foot ? `<div class="sheet-f">${o.foot}</div>` : ''}${o.keypad ?? ''}`;
+  const prevFocus = document.activeElement;
   document.body.append(scrim, el);
   scrim.onclick = () => closeSheet();
   el.querySelector('[data-close]')!.addEventListener('click', () => closeSheet());
-  current = { el, scrim, onClose: o.onClose, prevFocus: document.activeElement };
+  current = { el, scrim, onClose: o.onClose, prevFocus };
   document.body.style.overflow = 'hidden';
+  // keyboard focus starts in the sheet and stays there
+  el.tabIndex = -1;
+  el.focus({ preventScroll: true });
+  el.addEventListener('keydown', e => {
+    if (e.key !== 'Tab') return;
+    const all = $$('button,a[href],input,select,textarea', el).filter(x => !(x as HTMLButtonElement).disabled && x.getClientRects().length);
+    const first = all[0], last = all[all.length - 1], at = document.activeElement;
+    if (e.shiftKey ? at === first || at === el : at === last) { e.preventDefault(); (e.shiftKey ? last : first)?.focus(); }
+  });
   requestAnimationFrame(() => { scrim.classList.add('on'); el.classList.add('on'); });
   // swipe down to close (phone)
   let y0 = 0, dy = 0;

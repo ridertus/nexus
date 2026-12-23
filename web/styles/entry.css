@@ -1,0 +1,70 @@
+/* Entry page, and the number pad shared with amount sheets */
+.sheet:focus { outline: none; }
+.keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; flex: none; background: var(--l); border-top: 1px solid var(--l); }
+.keypad button { height: 54px; background: var(--bg); font-size: 25px; font-weight: 600; text-align: center; }
+.keypad button:active { background: var(--c2); }
+.keypad button:focus-visible { outline-offset: -3px; }
+.keypad svg { display: block; width: 26px; height: 26px; margin: 0 auto; }
+.keypad .save { grid-column: span 2; padding: 0 6px; background: var(--a); color: var(--on-a); font-size: 19px; font-weight: 700; }
+.keypad .save:focus-visible { outline: 2px solid var(--on-a); outline-offset: -5px; }
+.keypad .save[disabled] { background: var(--c2); color: var(--d); }
+
+.sheet.entry { top: 0; height: 100dvh; max-height: none; background: var(--bg); padding-top: env(safe-area-inset-top, 0px); }
+.entry::before, .entry .grab { display: none; }
+.entry .sheet-h { padding: 0; gap: 0; border-color: var(--l); }
+.entry .sheet-h .icon-btn { width: 56px; height: 52px; margin-left: auto; }
+.e-type { display: flex; }
+.e-type button { min-height: 52px; padding: 0 18px; font-size: 17px; font-weight: 700; color: var(--d); }
+.e-type [aria-pressed=true] { background: var(--a); color: var(--on-a); }
+.e-type button:focus-visible { outline-color: var(--t); outline-offset: -3px; }
+.entry .sheet-b { display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; }
+
+.e-top { flex: 1 0 auto; display: flex; flex-direction: column; justify-content: center; min-height: 96px; padding: 4px 16px 0; container-type: inline-size; }
+#e-amt { line-height: 1; font-weight: 700; white-space: nowrap; }
+#e-amt span { font-size: min(84px, calc(100cqw / var(--n))); }
+#e-amt .z { color: #6c6d67; }
+#e-pre { min-height: 24px; font-weight: 600; }
+.e-dim, .e-lab { color: var(--d); }
+
+#e-mid { flex: 0 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 0 14px 10px; scrollbar-width: none; }
+#e-mid::-webkit-scrollbar, .e-fq::-webkit-scrollbar, .e-acc::-webkit-scrollbar { display: none; }
+.e-day { display: flex; align-items: center; margin: 0 -14px; }
+.e-day button { width: 52px; height: 44px; display: grid; place-items: center; }
+.e-day button[disabled] { opacity: .3; }
+.e-day label { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; }
+.e-day label b { font-weight: 600; }
+.e-day label svg { width: 18px; height: 18px; color: var(--d); }
+.e-day input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.e-day label:focus-within { outline: 2px solid var(--a); outline-offset: -2px; }
+.e-fq { display: flex; gap: 6px; overflow-x: auto; margin: 0 -14px; padding: 2px 14px 0; scrollbar-width: none; }
+.e-fq .bt { flex: none; gap: 6px; }
+.e-lab { font-size: 14px; font-weight: 600; margin-top: 8px; }
+.e-cat { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding-top: 8px; }
+.e-lab + .e-cat { padding-top: 4px; }
+.e-cat button { min-height: 58px; padding: 4px 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: var(--c); font-size: 13px; font-weight: 600; }
+.e-cat span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry [aria-pressed=true]:not([data-e-type]) { background: var(--t); color: #0b0c0d; border-color: var(--t); }
+.e-acc { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(72px, 1fr); gap: 6px; overflow-x: auto; margin-top: 8px; scrollbar-width: none; }
+.e-lab + .e-acc { margin-top: 4px; }
+.e-acc .bt { padding: 2px 4px; font-size: 14px; line-height: 1.2; overflow-wrap: anywhere; }
+.e-more { display: flex; gap: 6px; margin-top: 8px; }
+.e-more input { flex: 1; }
+.e-more .bt { flex: none; padding: 0 10px; font-size: 14px; }
+#e-note, .e-in { min-height: 46px; background: var(--c); border: 1px solid var(--l2); border-radius: 0; }
+#e-note { padding: 0 12px; }
+.e-in { display: flex; align-items: center; margin-top: 8px; padding-left: 12px; }
+.e-in span { font-size: 14px; font-weight: 600; color: var(--d); }
+.e-in input { flex: 1; align-self: stretch; padding: 0 12px; background: none; border: 0; border-radius: 0; text-align: right; font-weight: 600; }
+.entry input::placeholder { color: var(--d); opacity: 1; }
+#e-note:focus, .e-in:focus-within { outline: 2px solid var(--a); outline-offset: -1px; }
+.e-in input:focus { outline: none; }
+.e-void { width: 100%; margin-top: 8px; }
+
+/* with the on-screen keyboard open only the save button is left of the pad */
+.entry.typing .keypad button:not(.save) { display: none; }
+.entry.typing .keypad .save { grid-column: 1 / -1; }
+/* small phones */
+@media (max-width: 370px) { .e-acc .bt { padding: 2px; font-size: 13px; } }
+@media (max-height: 760px) { .e-top { min-height: 84px; } #e-amt span { font-size: min(64px, calc(100cqw / var(--n))); } .entry .keypad button { height: 50px; } .e-cat button { min-height: 52px; } }
+@media (max-height: 620px) { .entry .keypad button { height: 44px; } }
+@media (min-width: 900px) { .sheet.entry { top: 50%; height: min(92dvh, 760px); border: 1px solid var(--l2); } }

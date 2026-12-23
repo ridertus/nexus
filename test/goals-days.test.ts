@@ -362,6 +362,41 @@ test('today: an even share of what was free this morning, or the average without
   assert.deepEqual(svc.getToday(), { spent: B(1_100), allowance: B(1_100), left: 0 });
 });
 
+test('entry preview says what the home page will show after saving', () => {
+  const svc = new NexusService(new MemoryStore(), () => TODAY);       // 11 days left
+  svc.updateAccount('acc_bank', { openingBalance: B(11_000) });
+  const entry = (o: object) => ({ type: 'expense' as const, amount: B(300), accountId: 'acc_bank', categoryId: 'cat_food', date: TODAY, ...o });
+  const same = (o: object, editId?: string) => {
+    const before = svc.snapshot(), p = svc.previewEntry(entry(o), editId);
+    assert.deepEqual(svc.snapshot(), before);                          // a preview never saves
+    const id = editId ? svc.updateTransaction(editId, entry(o)).id : svc.addTransaction(entry(o)).id;
+    if (p.kind === 'today') assert.equal(p.left, svc.getToday().left);
+    if (p.kind === 'per_day') assert.equal(p.perDay, svc.getToday().allowance);
+    if (p.kind === 'runway') assert.equal(p.days, svc.getRunway().days);
+    return { p, id };
+  };
+  const first = same({});
+  assert.deepEqual(first.p, { kind: 'today', left: B(700) });
+  assert.deepEqual(same({ amount: B(1_200) }, first.id).p, { kind: 'today', left: B(-200) });   // replaced, not added
+  assert.deepEqual(same({ amount: B(1_100), date: '2026-11-19' }).p, { kind: 'per_day', perDay: B(900) });
+  assert.deepEqual(same({ type: 'income', categoryId: 'cat_salary', amount: B(2_200) }).p, { kind: 'per_day', perDay: B(1_100) });
+  assert.deepEqual(same({ type: 'transfer', categoryId: undefined, toAccountId: 'acc_savings', amount: B(1_100) }).p, { kind: 'per_day', perDay: B(1_000) });
+  svc.updateSettings({ incomeMode: 'none' });
+  assert.equal(same({}).p.kind, 'runway');
+  assert.equal(same({ type: 'income', categoryId: 'cat_other_in' }).p.kind, 'runway');
+});
+
+test('entry preview without any spending has no runway, and a bill paid today is not everyday spending', () => {
+  const svc = new NexusService(new MemoryStore(), () => TODAY);
+  const income = { type: 'income' as const, amount: B(500), accountId: 'acc_bank', categoryId: 'cat_other_in', date: TODAY };
+  const bill = svc.addBill({ name: 'Net', amount: B(599), categoryId: 'cat_home', accountId: 'acc_bank', cadence: 'monthly', dueDay: 25, isSubscription: false });
+  const paid = svc.payBill(bill.id);
+  assert.equal(svc.previewEntry({ type: 'expense', amount: B(650), accountId: 'acc_bank', categoryId: 'cat_home', date: TODAY }, paid.id).kind, 'per_day');
+  svc.updateBill(bill.id, { active: false });
+  svc.updateSettings({ incomeMode: 'none' });
+  assert.deepEqual(svc.previewEntry(income), { kind: 'runway', days: null, lowData: true });
+});
+
 test('quiet days: no future days, no days with transactions, and they can be undone', () => {
   const { svc } = setup();
   rejects(svc, () => svc.markQuietDay('2026-11-21'), /future/);
