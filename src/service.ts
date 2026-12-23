@@ -13,6 +13,10 @@ import { estimateTax } from './engines/tax.js';
 import { calculateRunway } from './engines/runway.js';
 
 export class NexusError extends Error {}
+/** The action touches money of a closed goal. The UI uses `goalId` to offer reopening it. */
+export class ClosedGoalError extends NexusError {
+  constructor(readonly goalId: ID) { super('Goal is closed; reopen it first'); }
+}
 const fail = (msg: string): never => { throw new NexusError(msg); };
 const newId = (prefix: string) => `${prefix}_${Date.now().toString(36)}${globalThis.crypto.randomUUID().slice(0, 6)}`;
 
@@ -191,7 +195,8 @@ export class NexusService {
   // ---------------- transactions ----------------
   /** The money behind a closed goal is settled: it cannot change until the goal is reopened. */
   private rejectClosedGoal(...ids: (ID | undefined)[]) {
-    if (ids.some(id => id && this.goal(id).closed)) fail('Goal is closed; reopen it first');
+    const id = ids.find(x => x && this.goal(x).closed);
+    if (id) throw new ClosedGoalError(id);
   }
 
   addTransaction(input: NewTransaction): Transaction {
@@ -226,6 +231,7 @@ export class NexusService {
   voidTransaction(id: ID, reason?: string): void {
     const i = this.data.transactions.findIndex(t => t.id === id);
     if (i < 0) fail(`Unknown transaction ${id}`);
+    this.rejectClosedGoal(this.data.transactions[i]!.goalId);
     this.commit(d => {
       const t = d.transactions[i]!;
       markVoided(t, reason);

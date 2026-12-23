@@ -1,5 +1,5 @@
 // NEXUS PWA — all views. Engine = ../src (same code + tests as the CLI).
-import { NexusService } from '../src/service.js';
+import { ClosedGoalError, NexusService } from '../src/service.js';
 import type { Transaction, Category, Account, Bill, Goal } from '../src/types.js';
 import { parseBaht } from '../src/money.js';
 import { defaultData } from '../src/seed.js';
@@ -52,10 +52,24 @@ function cycleAt(offset: number): DateRange {
 const cycleLabel = (r: DateRange) => `${U.dShort(r.from)} – ${U.dMed(lastDay(r))}`;
 /** Run an action; on error show it and return false. */
 function tryDo(fn: () => unknown): boolean {
-  try { fn(); return true; } catch (e) { U.toast((e as Error).message, { error: true }); U.buzz(40); return false; }
+  try { fn(); return true; } catch (e) { showError(e); return false; }
 }
 function guard<T>(fn: () => T): T | undefined {
-  try { return fn(); } catch (e) { U.toast((e as Error).message, { error: true }); U.buzz(40); return undefined; }
+  try { return fn(); } catch (e) { showError(e); return undefined; }
+}
+function showError(e: unknown) {
+  U.buzz(40);
+  if (e instanceof ClosedGoalError) return closedGoalSheet(e.goalId);
+  U.toast((e as Error).message, { error: true });
+}
+/** Entries of a finished goal are settled: say why, and offer the way out. */
+function closedGoalSheet(goalId: string) {
+  const g = svc.snapshot().goals.find(x => x.id === goalId)!;
+  U.confirmSheet({
+    title: 'เป้านี้จบแล้ว', ok: 'เปิดเป้ากลับ',
+    body: `รายการนี้เป็นเงินออมของ <b>${esc(g.name)}</b> ถ้ายกเลิก กู้คืน หรือแก้ยอดตอนนี้ ยอดเงินออมจะไม่ตรง ให้เปิดเป้ากลับก่อน แล้วค่อยทำอีกครั้ง${g.closed?.purchaseTxId ? `<br><br>รายการซื้อ ${baht(g.closed.amount)} ของเป้านี้จะถูกยกเลิกด้วย` : ''}`,
+    onOk: () => { if (tryDo(() => svc.reopenGoal(goalId))) { render(); U.toast(`เปิดเป้า ${g.name} กลับแล้ว`); } },
+  });
 }
 /** Section header (spec 3): Thai h2 + tracked EN label, optional counter chip and link. `code` keeps v2's
  *  "02 BUDGET" style ids; only the words are shown. `icon` is kept for call-site compatibility. */
@@ -879,14 +893,14 @@ function saveQA() {
 function voidTx(id: string) {
   if (!tryDo(() => svc.voidTransaction(id))) return;
   render();
-  U.toast('ยกเลิกรายการแล้ว', { undo: () => { svc.unvoidTransaction(id); render(); } });
+  U.toast('ยกเลิกรายการแล้ว', { undo: () => { if (tryDo(() => svc.unvoidTransaction(id))) render(); } });
 }
 
 function openEditTx(id: string) {
   const t = svc.getTransactions({ includeVoided: true }).find(x => x.id === id);
   if (!t) return;
   if (t.voided) {
-    U.confirmSheet({ title: 'รายการที่ยกเลิกแล้ว', body: `${esc(t.note ?? '')} ${baht(t.amount)} — นำกลับมาใช้?`, ok: 'นำกลับมา', onOk: () => { svc.unvoidTransaction(id); render(); U.toast('นำกลับมาแล้ว'); } });
+    U.confirmSheet({ title: 'รายการที่ยกเลิกแล้ว', body: `${esc(t.note ?? '')} ${baht(t.amount)} — นำกลับมาใช้?`, ok: 'นำกลับมา', onOk: () => { if (tryDo(() => svc.unvoidTransaction(id))) { render(); U.toast('นำกลับมาแล้ว'); } } });
     return;
   }
   openQuickAdd({ type: t.type, expr: String(t.amount / 100), categoryId: t.categoryId, accountId: t.accountId, toAccountId: t.toAccountId, note: t.note ?? '', date: t.date, editId: t.id });

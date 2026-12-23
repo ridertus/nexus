@@ -105,7 +105,7 @@ interface NexusData   { /* ...เดิม */ quietDays?: DateStr[] }  // วั
 
 - ถ้าผู้ใช้ void รายการซื้อจากหน้ารายการ ให้เปิดเป้านั้นกลับด้วยใน commit เดียวกัน และกด undo แล้วต้องกลับมาปิดเหมือนเดิม
 - แก้ไข tx การซื้อ: `updateTransaction` ต้องคง `goalPurchaseId` และอัปเดต `closed.amount` กับ `closed.date` ให้ตรง ถ้าเพิ่มยอดหรือเปลี่ยนบัญชีต้องผ่านเงื่อนไขเดียวกับ `bought_from_savings` และห้ามใช้วันที่ในอนาคต
-- `addTransaction`, `updateTransaction` และ `unvoidTransaction` ปฏิเสธ `goalId` ของเป้าที่ `closed` แล้ว ยกเว้นแก้รายการเดิมที่ไม่ได้เปลี่ยนประเภท ยอด บัญชี หรือ `goalId` (เช่น แก้โน้ตหรือวันที่)
+- `addTransaction`, `updateTransaction`, `voidTransaction` และ `unvoidTransaction` ปฏิเสธ `goalId` ของเป้าที่ `closed` แล้ว ยกเว้นแก้รายการเดิมที่ไม่ได้เปลี่ยนประเภท ยอด บัญชี หรือ `goalId` (เช่น แก้โน้ตหรือวันที่) error คือ `ClosedGoalError` ที่มี `goalId` หน้าเว็บบอกเหตุผลและมีปุ่ม "เปิดเป้ากลับ"
 - เป้าที่ `closed` แล้วแก้ไขไม่ได้จนกว่าจะ `reopenGoal` และกู้รายการซื้อเก่าไม่ได้ถ้าเป้านั้นถูกจบใหม่ไปแล้ว
 
 ### 4.4 เทสต์ที่ต้องเพิ่ม
@@ -120,7 +120,7 @@ interface NexusData   { /* ...เดิม */ quietDays?: DateStr[] }  // วั
 - โหลดไฟล์สำรอง v3 ได้ และไม่มี `quietDays` ค้าง
 - void และ undo รายการซื้อ
 - เป้า A มี 3,000 ใน TrueMoney และเป้า B earmarked 10,000 เต็มบัญชีออม: ซื้อ A จากเงินออมต้องถูกปฏิเสธ และจบ A แบบ `kept` ต้องไม่เกิด `deficit`
-- เพิ่ม แก้ และกู้รายการของเป้าที่ `closed` แล้ว
+- เพิ่ม แก้ void และกู้รายการของเป้าที่ `closed` แล้ว
 
 ## 5. PR 2: หน้าตา
 

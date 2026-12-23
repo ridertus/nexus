@@ -1,7 +1,7 @@
 export * from './types.js';
 export * from './money.js';
 export * from './dates.js';
-export { NexusService, NexusError, type NewTransaction, type TransactionQuery, type Draft } from './service.js';
+export { NexusService, NexusError, ClosedGoalError, type NewTransaction, type TransactionQuery, type Draft } from './service.js';
 export { JsonFileStore, MemoryStore, type Store } from './store.js';
 export { defaultData, SCHEMA_VERSION } from './seed.js';
 export { calculateSafeToSpend, type SafeToSpendResult } from './engines/safe-to-spend.js';

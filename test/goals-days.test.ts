@@ -1,7 +1,7 @@
 // NEXUS v4 engine: closing goals, savings, quiet days and the day-by-day view (NEXUS-V4.md section 4.4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NexusService, type CloseGoalInput } from '../src/service.js';
+import { ClosedGoalError, NexusService, type CloseGoalInput } from '../src/service.js';
 import { MemoryStore } from '../src/store.js';
 import { defaultData } from '../src/seed.js';
 import { runNexusTool } from '../src/ai-tools.js';
@@ -254,6 +254,20 @@ test('transactions cannot fund a closed goal, but its old ones can still be corr
   svc.reopenGoal(pc);
   svc.unvoidTransaction(voided);
   svc.addTransaction(save(pc));
+});
+
+test('money of a closed goal cannot be voided until the goal is reopened', () => {
+  for (const input of [{ outcome: 'kept' }, { outcome: 'dropped' }, fromSavings(B(28_000))] as CloseGoalInput[]) {
+    const { svc, pc } = setup();
+    const fund = svc.getTransactions().find(t => t.goalId === pc)!.id;
+    svc.closeGoal(pc, input);
+    rejects(svc, () => svc.voidTransaction(fund), /Goal is closed/);
+    assert.throws(() => svc.voidTransaction(fund), (e: unknown) => e instanceof ClosedGoalError && e.goalId === pc);
+    assert.equal(svc.getSavings().deficit, 0);
+    svc.reopenGoal(pc);
+    svc.voidTransaction(fund);
+    svc.unvoidTransaction(fund);
+  }
 });
 
 test('safe to spend never reserves more than the goal still needs', () => {
