@@ -200,6 +200,62 @@ test('a closed goal takes no edits or deposits; closed and earmarked cannot be s
   assert.equal(svc.reopenGoal(trip).archived, false);
 });
 
+test('closing counts only the money that is really in savings accounts', () => {
+  const svc = new NexusService(new MemoryStore(), () => TODAY);
+  svc.updateAccount('acc_bank', { openingBalance: B(20_000) });
+  svc.updateAccount('acc_savings', { openingBalance: B(10_000) });
+  const a = svc.addGoal({ name: 'A', target: B(3_000), monthlyContribution: 0 }).id;
+  const b = svc.addGoal({ name: 'B', target: B(10_000), monthlyContribution: 0 }).id;
+  svc.contributeToGoal(a, B(3_000), 'acc_bank', 'acc_tmw');
+  svc.assignSavings(b, B(10_000));
+  assert.equal(svc.getGoals().find(g => g.goalId === a)!.saved, B(3_000));
+
+  rejects(svc, () => svc.closeGoal(a, fromSavings(B(3_000))), /more than the savings available/);
+  rejects(svc, () => svc.closeGoal(a, fromSavings(1)), /more than the savings available/);
+  const g = svc.closeGoal(a, { outcome: 'kept' });
+  assert.deepEqual(g.closed, { outcome: 'kept', date: TODAY, amount: B(3_000), held: 0 });
+  assert.deepEqual(svc.getSavings(), { total: B(10_000), assigned: B(10_000), held: 0, unassigned: 0, deficit: 0 });
+  svc.reopenGoal(a);
+
+  // 1,000 of A moves into savings: exactly that much can be spent, also when the purchase is edited later
+  svc.contributeToGoal(a, B(1_000), 'acc_tmw');
+  assert.equal(svc.closeGoal(a, { outcome: 'kept' }).closed!.held, B(1_000));
+  assert.equal(svc.getSavings().deficit, 0);
+  svc.reopenGoal(a);
+  svc.closeGoal(a, fromSavings(B(900)));
+  const id = goalOf(svc, a).closed!.purchaseTxId!;
+  svc.updateTransaction(id, { amount: B(1_000) });
+  rejects(svc, () => svc.updateTransaction(id, { amount: B(1_000) + 1 }), /more than the savings available/);
+  assert.equal(svc.getSavings().deficit, 0);
+});
+
+test('transactions cannot fund a closed goal, but its old ones can still be corrected', () => {
+  const { svc, pc, trip } = setup();
+  const save = (goalId?: string) => ({ type: 'transfer' as const, amount: B(10), accountId: 'acc_bank', toAccountId: 'acc_savings', goalId });
+  const fund = svc.getTransactions().find(t => t.goalId === pc)!.id;
+  const voided = svc.addTransaction(save(pc)).id;
+  const other = svc.addTransaction(save(trip)).id;
+  svc.voidTransaction(voided);
+  svc.closeGoal(pc, { outcome: 'kept' });
+
+  const closed = /Goal is closed/;
+  rejects(svc, () => svc.addTransaction(save(pc)), closed);
+  rejects(svc, () => svc.unvoidTransaction(voided), closed);
+  rejects(svc, () => svc.updateTransaction(other, { goalId: pc }), closed);
+  rejects(svc, () => svc.updateTransaction(fund, { amount: B(1) }), closed);
+  rejects(svc, () => svc.updateTransaction(fund, { accountId: 'acc_cash' }), closed);
+  rejects(svc, () => svc.updateTransaction(fund, { toAccountId: 'acc_tmw' }), closed);
+  rejects(svc, () => svc.updateTransaction(fund, { goalId: trip }), closed);
+  rejects(svc, () => svc.updateTransaction(fund, { goalId: null } as object), closed);
+  // the edit sheet sends every field back, changed or not
+  const t = svc.updateTransaction(fund, { type: 'transfer', amount: B(2_000), accountId: 'acc_bank', toAccountId: 'acc_savings', categoryId: null, note: 'fixed', date: '2026-11-19' } as object);
+  assert.deepEqual([t.goalId, t.note, t.date], [pc, 'fixed', '2026-11-19']);
+
+  svc.reopenGoal(pc);
+  svc.unvoidTransaction(voided);
+  svc.addTransaction(save(pc));
+});
+
 test('safe to spend never reserves more than the goal still needs', () => {
   const svc = new NexusService(new MemoryStore(), () => TODAY);
   svc.updateAccount('acc_bank', { openingBalance: B(20_000) });

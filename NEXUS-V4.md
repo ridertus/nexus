@@ -53,8 +53,8 @@ interface Goal {
   closed?: {
     outcome: 'bought_from_savings' | 'bought_elsewhere' | 'kept' | 'dropped';
     date: DateStr;
-    amount: Satang;         // จ่ายจริง; kept = ยอดที่เก็บไว้; dropped = 0
-    held?: Satang;          // เฉพาะ kept: เงินที่ยังกันไว้
+    amount: Satang;         // จ่ายจริง; kept = saved ตอนจบเป้า; dropped = 0
+    held?: Satang;          // เฉพาะ kept: เงินในบัญชีออมที่ยังกันไว้
     purchaseTxId?: ID;      // เฉพาะ bought_from_savings
   };
 }
@@ -71,7 +71,8 @@ interface NexusData   { /* ...เดิม */ quietDays?: DateStr[] }  // วั
 1. **`calculateGoals`**: `saved = (earmarked ?? 0) + ผลรวม tx ที่มี goalId`
 2. **`calculateSavings(data, asOf)`** ใหม่ คืน `{ total, assigned, held, unassigned, deficit }`
    - `total` = ยอดบัญชีที่ `spendable: false` และไม่ archived
-   - `assigned` = `saved` ของเป้าที่ยังเปิด นับเฉพาะส่วน earmarked กับ tx ที่ปลายทางเป็นบัญชีออม
+   - `inSavings` ของเป้า = `earmarked` + tx ของเป้าที่ `toAccountId` เป็นบัญชีออม เงินที่ออมเข้าบัญชีใช้จ่ายยังนับใน `saved` (ความคืบหน้า) แต่ไม่นับในยอดนี้
+   - `assigned` = ผลรวม `inSavings` ของเป้าที่ยังเปิด
    - `held` = `closed.held` ของเป้า `kept`
    - `unassigned = max(0, total − assigned − held)` และ `deficit` คือส่วนที่ติดลบ (ถอนเงินออมไปใช้) หน้าเว็บเตือนเมื่อ > 0
 3. **`calculateSafeToSpend`**: เงินที่กันให้แต่ละเป้าต้องไม่เกินยอดที่ยังขาด
@@ -97,13 +98,15 @@ interface NexusData   { /* ...เดิม */ quietDays?: DateStr[] }  // วั
 
 | outcome | เงื่อนไข | ผลกับเงิน |
 |---|---|---|
-| `bought_from_savings` | `amount` ≤ `saved` + `unassigned` และไม่เกินยอดบัญชีที่เลือก | สร้าง expense จากบัญชีออม ส่วนต่างกลับเป็น `unassigned` |
+| `bought_from_savings` | `amount` ≤ `inSavings` + `unassigned` และไม่เกินยอดบัญชีออมที่เลือก | สร้าง expense จากบัญชีออม ส่วนต่างกลับเป็น `unassigned` |
 | `bought_elsewhere` | `amount` > 0 | ไม่สร้างรายการ เงินที่ออมไว้กลับเป็น `unassigned` |
-| `kept` | `saved` ≥ `target` | `held = saved` |
+| `kept` | `saved` ≥ `target` | `held = inSavings` |
 | `dropped` | ไม่มี | เงินกลับเป็น `unassigned` ไม่แสดงในรายการพิชิต |
 
 - ถ้าผู้ใช้ void รายการซื้อจากหน้ารายการ ให้เปิดเป้านั้นกลับด้วยใน commit เดียวกัน และกด undo แล้วต้องกลับมาปิดเหมือนเดิม
-- แก้ไข tx การซื้อ: `updateTransaction` ต้องคง `goalPurchaseId` และอัปเดต `closed.amount` ให้ตรง
+- แก้ไข tx การซื้อ: `updateTransaction` ต้องคง `goalPurchaseId` และอัปเดต `closed.amount` กับ `closed.date` ให้ตรง ถ้าเพิ่มยอดหรือเปลี่ยนบัญชีต้องผ่านเงื่อนไขเดียวกับ `bought_from_savings` และห้ามใช้วันที่ในอนาคต
+- `addTransaction`, `updateTransaction` และ `unvoidTransaction` ปฏิเสธ `goalId` ของเป้าที่ `closed` แล้ว ยกเว้นแก้รายการเดิมที่ไม่ได้เปลี่ยนประเภท ยอด บัญชี หรือ `goalId` (เช่น แก้โน้ตหรือวันที่)
+- เป้าที่ `closed` แล้วแก้ไขไม่ได้จนกว่าจะ `reopenGoal` และกู้รายการซื้อเก่าไม่ได้ถ้าเป้านั้นถูกจบใหม่ไปแล้ว
 
 ### 4.4 เทสต์ที่ต้องเพิ่ม
 
@@ -116,6 +119,8 @@ interface NexusData   { /* ...เดิม */ quietDays?: DateStr[] }  // วั
 - `calculateDays` กับ `cycleStartDay` 25 คร่อมปี, เดือนกุมภาพันธ์, วันก่อนเริ่มใช้, quiet day
 - โหลดไฟล์สำรอง v3 ได้ และไม่มี `quietDays` ค้าง
 - void และ undo รายการซื้อ
+- เป้า A มี 3,000 ใน TrueMoney และเป้า B earmarked 10,000 เต็มบัญชีออม: ซื้อ A จากเงินออมต้องถูกปฏิเสธ และจบ A แบบ `kept` ต้องไม่เกิด `deficit`
+- เพิ่ม แก้ และกู้รายการของเป้าที่ `closed` แล้ว
 
 ## 5. PR 2: หน้าตา
 

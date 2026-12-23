@@ -7,7 +7,7 @@ import { parseDate, todayBangkok, cycleFor } from './dates.js';
 import { accountBalances, live } from './engines/ledger.js';
 import { calculateSafeToSpend, billsInCycle } from './engines/safe-to-spend.js';
 import { calculateBudgets, calculateGoals, calculateCashFlow } from './engines/budget-goals.js';
-import { calculateSavings, goalSaved } from './engines/savings.js';
+import { calculateSavings, goalInSavings, goalSaved } from './engines/savings.js';
 import { calculateDays } from './engines/days.js';
 import { estimateTax } from './engines/tax.js';
 import { calculateRunway } from './engines/runway.js';
@@ -62,8 +62,8 @@ function rejectManagedGoalFields(patch: object) {
 function checkPurchase(data: NexusData, goalId: ID, t: Transaction, asOf: DateStr) {
   const acc = data.accounts.find(a => a.id === t.accountId)!;
   if (acc.spendable) fail(`"${acc.name}" is not a savings account`);
-  const saved = goalSaved(data, data.goals.find(g => g.id === goalId)!, asOf);
-  if (t.amount > saved + calculateSavings(data, asOf).unassigned) fail('amount is more than the savings available for this goal');
+  const own = goalInSavings(data, data.goals.find(g => g.id === goalId)!, asOf);
+  if (t.amount > own + calculateSavings(data, asOf).unassigned) fail('amount is more than the savings available for this goal');
   if (t.amount > (accountBalances(data.accounts, data.transactions, asOf).get(acc.id) ?? 0)) fail(`Not enough money in "${acc.name}"`);
 }
 
@@ -189,8 +189,14 @@ export class NexusService {
   }
 
   // ---------------- transactions ----------------
+  /** The money behind a closed goal is settled: it cannot change until the goal is reopened. */
+  private rejectClosedGoal(...ids: (ID | undefined)[]) {
+    if (ids.some(id => id && this.goal(id).closed)) fail('Goal is closed; reopen it first');
+  }
+
   addTransaction(input: NewTransaction): Transaction {
     const t = this.validateTransaction(input);
+    this.rejectClosedGoal(t.goalId);
     this.commit(d => { d.transactions.push(t); });
     return structuredClone(t);
   }
@@ -207,6 +213,8 @@ export class NexusService {
       t.goalPurchaseId = old.goalPurchaseId;
       this.checkPurchaseEdit(old, t);
     }
+    // note, date etc. can still be corrected after the goal is closed
+    if ((['type', 'amount', 'accountId', 'toAccountId', 'goalId'] as const).some(k => t[k] !== old[k])) this.rejectClosedGoal(old.goalId, t.goalId);
     this.commit(d => {
       d.transactions[d.transactions.findIndex(x => x.id === id)] = t;
       const closed = d.goals.find(g => g.closed?.purchaseTxId === id)?.closed;
@@ -232,6 +240,7 @@ export class NexusService {
     if (i < 0) fail(`Unknown transaction ${id}`);
     const old = this.data.transactions[i]!;
     const bought = old.voided && old.goalPurchaseId ? this.goal(old.goalPurchaseId) : undefined;
+    if (old.voided) this.rejectClosedGoal(old.goalId);
     if (bought?.closed) fail(`Goal "${bought.name}" is already closed; reopen it first`);
     this.commit(d => {
       const t = d.transactions[i]!;
@@ -355,7 +364,6 @@ export class NexusService {
   }
   /** Move money into a goal = transfer from a spending account into a (usually non-spendable) savings account. */
   contributeToGoal(goalId: ID, amount: Satang, fromAccountId: ID, toAccountId = 'acc_savings', date?: DateStr): Transaction {
-    if (this.goal(goalId).closed) fail('Goal is closed; reopen it first');
     return this.addTransaction({ type: 'transfer', amount, accountId: fromAccountId, toAccountId, goalId, date, note: 'goal' });
   }
 
@@ -373,7 +381,6 @@ export class NexusService {
     const g = this.goal(goalId);
     if (g.closed || g.archived) fail('Goal is not open');
     const date = this.today();
-    const saved = goalSaved(this.data, g, date);
     const paid = (): Satang => {
       const amount = input.amount ?? fail('amount required');
       assertSatang(amount); if (amount <= 0) fail('amount must be > 0');
@@ -397,9 +404,12 @@ export class NexusService {
         const amount = paid();
         return this.commitGoal(goalId, x => close(x, { outcome: 'bought_elsewhere', date, amount }));
       }
-      case 'kept':
+      case 'kept': {
+        const saved = goalSaved(this.data, g, date);
         if (saved < g.target) fail('Goal has not reached its target yet');
-        return this.commitGoal(goalId, x => close(x, { outcome: 'kept', date, amount: saved, held: saved }));
+        const held = goalInSavings(this.data, g, date);
+        return this.commitGoal(goalId, x => close(x, { outcome: 'kept', date, amount: saved, held }));
+      }
       case 'dropped':
         return this.commitGoal(goalId, x => close(x, { outcome: 'dropped', date, amount: 0 }));
       default: return fail(`Unknown outcome: ${input.outcome}`);
