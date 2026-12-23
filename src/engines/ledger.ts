@@ -23,6 +23,20 @@ export function accountBalances(accounts: Account[], txs: Transaction[], asOf?: 
   return bal;
 }
 
+export interface AccountSummary<A> {
+  total: Satang; spendable: Satang; savings: Satang;
+  /** `share` = part of all the money there is. An account at zero or below has none. */
+  accounts: (A & { share: number })[];
+}
+export function summarizeAccounts<A extends { balance: Satang; spendable: boolean }>(accounts: A[]): AccountSummary<A> {
+  const sum = (as: A[]) => as.reduce((s, a) => s + a.balance, 0);
+  const has = sum(accounts.filter(a => a.balance > 0));
+  return {
+    total: sum(accounts), spendable: sum(accounts.filter(a => a.spendable)), savings: sum(accounts.filter(a => !a.spendable)),
+    accounts: accounts.map(a => ({ ...a, share: a.balance > 0 ? a.balance / has : 0 })),
+  };
+}
+
 export interface CategoryTotal { categoryId: ID; amount: Satang }
 export interface LedgerSummary {
   income: Satang;                  // what reached the accounts, after withholding tax

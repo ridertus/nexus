@@ -2,9 +2,9 @@
 import type { Account, Bill, Category, DateStr, Goal, GoalOutcome, ID, NexusData, Settings, Transaction } from './types.js';
 import { type Satang, assertSatang } from './money.js';
 import type { Store } from './store-types.js';
-import { migrate } from './seed.js';
+import { checkData, readBackup } from './backup.js';
 import { parseDate, todayBangkok, cycleFor, type DateRange } from './dates.js';
-import { accountBalances, live } from './engines/ledger.js';
+import { accountBalances, live, summarizeAccounts } from './engines/ledger.js';
 import { calculateGoalPlan, suggestMonthly } from './engines/goal-plan.js';
 import { averageSpent, calculatePlanSummary } from './engines/plan.js';
 import { calculateBillRoute, calculateSafeToSpend, billsInCycle } from './engines/safe-to-spend.js';
@@ -112,6 +112,7 @@ export class NexusService {
     const bal = accountBalances(this.data.accounts, this.data.transactions, this.today());
     return this.data.accounts.filter(a => includeArchived || !a.archived).map(a => ({ ...a, balance: bal.get(a.id) ?? 0 }));
   }
+  getAccountSummary() { return summarizeAccounts(this.getAccounts()); }
   getCategories(includeArchived = false) { return this.data.categories.filter(c => includeArchived || !c.archived).map(c => ({ ...c })); }
   getBills() { return this.data.bills.map(b => ({ ...b })); }
 
@@ -514,13 +515,29 @@ export class NexusService {
   }
 
   // ---------------- backup / restore ----------------
-  /** Replace everything (restore from a backup file). Validates schema first. */
+  /** What is in here: shown next to a backup file before it is restored. */
+  getContents() {
+    const txs = live(this.data.transactions);
+    const max = (xs: string[]) => xs.reduce<string | undefined>((m, x) => (!m || x > m ? x : m), undefined);
+    return { transactions: txs.length, voided: this.data.transactions.length - txs.length, lastDate: max(txs.map(t => t.date)), total: this.getAccountSummary().total };
+  }
+  check() { return checkData(this.data); }
+
+  /** The text of a backup file: the data and when it was made. */
+  exportBackup(now = new Date()): string { return JSON.stringify({ ...this.data, exportedAt: now.toISOString() }, null, 1); }
+
+  /** Look into a backup file without restoring it. Throws BackupError when it cannot be restored. */
+  inspectBackup(raw: unknown) {
+    const { data, exportedAt, loose } = readBackup(raw);
+    return { exportedAt, loose, ...new NexusService({ load: () => data, save: () => {} }, this.clock).getContents() };
+  }
+
+  /** Replace everything (restore from a backup file). The whole file is checked first; throws BackupError and changes nothing if it is not right. */
   replaceAll(raw: unknown): void {
-    const d = migrate(raw);
-    if (!Array.isArray(d.accounts) || !Array.isArray(d.transactions) || !d.settings) fail('Not a NEXUS backup file');
+    const { data } = readBackup(raw);
     this.commit(x => {
-      delete x.quietDays;             // optional field: an older backup does not have it, so assign would keep ours
-      Object.assign(x, structuredClone(d));
+      for (const k of Object.keys(x)) delete x[k as keyof NexusData];   // an older backup lacks optional fields like quietDays; ours must not stay behind
+      Object.assign(x, data);
     });
     this.drafts.clear();
   }
