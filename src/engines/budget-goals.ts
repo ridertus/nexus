@@ -2,17 +2,26 @@ import type { NexusData, DateStr, ID } from '../types.js';
 import { type Satang, sum } from '../money.js';
 import { addMonths, cycleFor, daysBetween, inRange, parseDate, toDateStr, type DateRange } from '../dates.js';
 import { live, totals } from './ledger.js';
-import { goalSaved } from './savings.js';
+import { goalInSavings, goalSaved } from './savings.js';
 
 // ---------- Budgets (monthly plan per expense category) ----------
 export interface BudgetLine { categoryId: ID; name: string; plan: Satang; spent: Satang; remaining: Satang; percentUsed: number; over: boolean;
+  perDay: Satang;                   // whole baht a day until the cycle ends; 0 when over
   /** Left at the end of the cycle at the current pace (negative = will go over). Only after PROJECTION_MIN_DAYS. */
   projectedRemaining?: Satang;
 }
 
 const PROJECTION_MIN_DAYS = 5;
 
-export function calculateBudgets(data: NexusData, asOf: DateStr): { cycle: DateRange; lines: BudgetLine[]; unplannedSpent: Satang } {
+export interface BudgetResult {
+  cycle: DateRange;
+  timeLeft: number;                 // share of the cycle after today, 0..1: what a budget should still have
+  lines: BudgetLine[];
+  unplanned: { categoryId: ID; name: string; spent: Satang }[];   // active categories without a budget
+  unplannedSpent: Satang;           // everything outside the budgets, archived categories included
+}
+
+export function calculateBudgets(data: NexusData, asOf: DateStr): BudgetResult {
   const cycle = cycleFor(asOf, data.settings.cycleStartDay);
   const exp = live(data.transactions).filter(t => t.type === 'expense' && !t.goalPurchaseId && inRange(t.date, cycle));
   const spentBy = new Map<ID | undefined, Satang>();
@@ -20,6 +29,7 @@ export function calculateBudgets(data: NexusData, asOf: DateStr): { cycle: DateR
 
   const cycleDays = daysBetween(cycle.from, cycle.to);
   const daysPassed = daysBetween(cycle.from, asOf) + 1; // including today
+  const daysLeft = Math.max(1, cycleDays - daysPassed + 1); // including today
 
   const lines: BudgetLine[] = [];
   const planned = new Set<ID>();
@@ -32,32 +42,39 @@ export function calculateBudgets(data: NexusData, asOf: DateStr): { cycle: DateR
       remaining: c.monthlyPlan - spent,
       percentUsed: Math.round((spent / c.monthlyPlan) * 1000) / 10,
       over: spent > c.monthlyPlan,
+      perDay: Math.max(0, Math.floor((c.monthlyPlan - spent) / daysLeft / 100) * 100),
       ...(daysPassed >= PROJECTION_MIN_DAYS ? { projectedRemaining: c.monthlyPlan - Math.round((spent * cycleDays) / daysPassed) } : {}),
     });
   }
   const unplannedSpent = sum([...spentBy].filter(([id]) => !id || !planned.has(id)).map(([, v]) => v));
-  return { cycle, lines, unplannedSpent };
+  const unplanned = data.categories.filter(c => c.kind === 'expense' && !c.archived && !c.monthlyPlan)
+    .map(c => ({ categoryId: c.id, name: c.name, spent: spentBy.get(c.id) ?? 0 }));
+  return { cycle, timeLeft: 1 - daysPassed / cycleDays, lines, unplanned, unplannedSpent };
 }
 
 // ---------- Goals ----------
 export interface GoalProgress {
   goalId: ID; name: string; target: Satang; saved: Satang; percent: number;
-  status: 'done' | 'ahead' | 'on_track' | 'behind' | 'no_plan';
-  projectedDate?: DateStr;
+  inSavings: Satang;               // the part of `saved` that is in savings accounts
+  status: 'done' | 'ahead' | 'on_track' | 'behind' | 'no_plan' | 'no_target';   // no_target: saved by v3 without an amount
+  projectedDate?: DateStr;          // none when it is more than MAX_MONTHS away
   neededPerMonth?: Satang;          // to hit targetDate from here
 }
+
+const MAX_MONTHS = 1200;
 
 export function calculateGoals(data: NexusData, asOf: DateStr): GoalProgress[] {
   return data.goals.filter(g => !g.archived).map(g => {
     const saved = goalSaved(data, g, asOf);
     const left = Math.max(0, g.target - saved);
-    const percent = g.target > 0 ? Math.min(100, Math.round((saved / g.target) * 1000) / 10) : 100;
-    const base = { goalId: g.id, name: g.name, target: g.target, saved, percent };
+    const percent = g.target > 0 ? Math.min(100, Math.round((saved / g.target) * 1000) / 10) : 0;
+    const base = { goalId: g.id, name: g.name, target: g.target, saved, percent, inSavings: goalInSavings(data, g, asOf) };
+    if (g.target <= 0) return { ...base, status: 'no_target' as const };
     if (left === 0) return { ...base, status: 'done' as const };
 
     let projectedDate: DateStr | undefined;
-    if (g.monthlyContribution > 0) {
-      const months = Math.ceil(left / g.monthlyContribution);
+    const months = g.monthlyContribution > 0 ? Math.ceil(left / g.monthlyContribution) : Infinity;
+    if (months <= MAX_MONTHS) {
       const { y, m, d } = parseDate(asOf);
       const p = addMonths(y, m, months);
       projectedDate = toDateStr(p.y, p.m, Math.min(d, 28));

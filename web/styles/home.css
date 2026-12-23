@@ -1,0 +1,53 @@
+/* Home */
+.h-top { padding-top: 14px; }
+.h-safe { position: relative; margin-top: 6px; container-type: inline-size; }
+.h-safe h1 { font-size: 17px; font-weight: 600; }
+.h-big { display: flex; align-items: flex-end; gap: 10px; margin: 2px 0 0 -3px; }
+/* --n = width of the figure in em; the outlined days need about 96px */
+.h-big .nu { font-size: min(103px, calc((100cqw - 96px) / var(--n))); letter-spacing: -.01em; }
+.h-big .out { font-size: 42px; line-height: 1.05; font-weight: 700; color: transparent; -webkit-text-stroke: 1.4px var(--t); padding-bottom: 6px; white-space: nowrap; }
+.h-safe .short { color: var(--w); }
+.h-note { margin-top: 6px; font-size: 15px; color: var(--d); }
+.h-note b { color: var(--t); font-weight: 600; }
+
+.h-strip { position: relative; height: 118px; margin-top: 14px; }
+.h-cols { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); gap: 3px; border-bottom: 1px solid var(--l2); pointer-events: none; }
+.h-cols div { position: relative; }
+.h-cols i { position: absolute; inset: 0; transform-origin: 50% 100%; background: #8b8b84; }
+.h-cols .today i { background: var(--a); }
+.h-cols .future i { background: var(--c2); box-shadow: inset 0 2px 0 #6c6d67; }
+.h-cols .missed i { background: repeating-linear-gradient(-45deg, var(--w) 0 2px, #0b0c0d 2px 6px); }
+.h-cols .before_start i { background: var(--l); }
+/* taller than the chart: a notch near the top */
+.h-cols .over::after { content: ''; position: absolute; left: -1px; right: -1px; top: 9px; height: 4px; background: var(--bg); transform: skewY(-24deg); }
+.h-cols u { position: absolute; left: 50%; width: 8px; height: 8px; margin-left: -4px; background: var(--t); transform: rotate(45deg); }
+.h-cols u.late { background: var(--w); }
+.h-strip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; touch-action: pan-y; }
+.h-cur { position: absolute; top: -4px; bottom: -5px; left: calc((100% + 3px) / var(--days) * var(--at) - 4px); width: calc((100% + 3px) / var(--days) + 5px); pointer-events: none; }
+.h-strip input:focus-visible ~ .h-cur { outline: 2px solid var(--a); outline-offset: 2px; }
+.ret { --g: var(--t); background: linear-gradient(var(--g), var(--g)) 0 0/6px 2px, linear-gradient(var(--g), var(--g)) 0 0/2px 10px, linear-gradient(var(--g), var(--g)) 100% 0/6px 2px, linear-gradient(var(--g), var(--g)) 100% 0/2px 10px, linear-gradient(var(--g), var(--g)) 0 100%/6px 2px, linear-gradient(var(--g), var(--g)) 0 100%/2px 10px, linear-gradient(var(--g), var(--g)) 100% 100%/6px 2px, linear-gradient(var(--g), var(--g)) 100% 100%/2px 10px; background-repeat: no-repeat; }
+.h-axis { position: relative; display: flex; justify-content: space-between; min-height: 22px; margin-top: 6px; font-size: 14px; color: var(--d); }
+.h-axis .now { position: absolute; left: calc(100% / var(--days) * (var(--today) + .5)); transform: translateX(-50%); color: var(--a); font-weight: 600; white-space: nowrap; }
+.h-axis .now.l { transform: none; left: 0; }
+.h-axis .now.r { transform: none; left: auto; right: 0; }
+.h-cap { font-size: 13px; color: var(--d); }
+
+.h-sel { flex-wrap: wrap; min-height: 60px; margin-top: 8px; }
+.h-sel .sp { flex: 1 1 130px; }
+.h-sel .dn { font-size: 14px; font-weight: 600; color: var(--d); }
+.h-sel b { display: block; font-size: 20px; line-height: 1.3; }
+
+.h-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.h-two .pan { min-height: 142px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }
+.h-two .nu { font-size: min(42px, calc((50vw - 44px) / var(--n))); }
+.h-two small { display: block; font-size: 14px; line-height: 1.3; color: var(--d); }
+.h-two small b { display: block; font-size: 19px; color: var(--t); }
+.h-mini { position: absolute; right: 2px; top: 26px; width: min(112px, 26vw); height: min(90px, 21vw); }
+.h-mini polygon { stroke: #0b0c0d; stroke-width: 1.5; }
+.h-first { margin-top: 18px; padding: 18px 14px; }
+.h-first p { color: var(--d); margin: 4px 0 14px; }
+.h-first .bt { width: 100%; }
+.h-kv { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--l); }
+.h-kv b { white-space: nowrap; }
+.h-bud { margin-top: 12px; padding: 8px 8px 8px 12px; border-bottom: 0; border-left: 3px solid var(--w); background: var(--c); text-decoration: none; }
+.h-bud svg { color: var(--w); }

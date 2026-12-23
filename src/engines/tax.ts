@@ -1,6 +1,6 @@
 // Thai personal income tax (PIT) estimate. Pure. Brackets and limits are DATA, keyed by tax year.
 // This is an estimate for planning, not a filing tool — always confirm on efiling.rd.go.th.
-import type { NexusData, DateStr, TaxSection } from '../types.js';
+import type { NexusData, DateStr, ID, TaxSection } from '../types.js';
 import { type Satang, mulRate, sum } from '../money.js';
 import { live } from './ledger.js';
 import { parseDate } from '../dates.js';
@@ -102,17 +102,22 @@ export interface TaxEstimate extends ReturnType<typeof computeTax> {
   rules: { verifiedAt: DateStr; source: string };
 }
 
+/** Income of one category that counts toward the tax, before withholding. */
+export interface TaxedIncome { categoryId: ID; name: string; section: TaxSection; amount: Satang }
+
 /** Estimate for `year` from ledger income. Returns actual YTD and a full-year projection. */
 export function estimateTax(data: NexusData, year: number, asOf: DateStr, overrides?: Partial<Record<number, TaxRules>>) {
   const rules = rulesFor(year, overrides);
   const sectionOf = new Map(data.categories.filter(c => c.taxSection).map(c => [c.id, c.taxSection!]));
   const gross: Record<TaxSection, Satang> = { '40(1)': 0, '40(2)': 0, '40(8)': 0 };
   let withheld = 0;
+  const income: TaxedIncome[] = data.categories.filter(c => c.taxSection).map(c => ({ categoryId: c.id, name: c.name, section: c.taxSection!, amount: 0 }));
   for (const t of live(data.transactions)) {
     if (t.type !== 'income' || !t.date.startsWith(`${year}-`) || t.date > asOf) continue;
     const s = t.categoryId ? sectionOf.get(t.categoryId) : undefined;
     if (!s) continue;
     gross[s] += t.amount;
+    income.find(i => i.categoryId === t.categoryId)!.amount += t.amount;
     withheld += t.withheld ?? 0;
   }
   const allowances = sum(data.settings.taxAllowances.map(a => a.amount));
@@ -134,5 +139,8 @@ export function estimateTax(data: NexusData, year: number, asOf: DateStr, overri
     const grow = (v: Satang) => v + Math.round((v / tracked) * left);
     projected = mk({ '40(1)': grow(gross['40(1)']), '40(2)': grow(gross['40(2)']), '40(8)': grow(gross['40(8)']) }, grow(withheld), 'projected_full_year');
   }
-  return { actual, projected };
+  // What to put aside from this month on, so that the tax still due is covered by December. Whole baht.
+  const months = a.y === year ? 13 - a.m : 0;
+  const reserve = months && projected.remaining > 0 ? { months, perMonth: Math.ceil(projected.remaining / months / 100) * 100 } : undefined;
+  return { actual, projected, income, reserve };
 }

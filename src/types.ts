@@ -38,7 +38,7 @@ export interface Transaction {
   toAccountId?: ID;                   // transfer only
   categoryId?: ID;                    // income/expense only
   note?: string;
-  /** Tax withheld at source on this income (ภาษีหัก ณ ที่จ่าย). */
+  /** Tax withheld at source on this income (ภาษีหัก ณ ที่จ่าย). `amount` is before it; the account gets amount − withheld. */
   withheld?: Satang;
   goalId?: ID;                        // a transfer/expense that funds a goal
   billId?: ID;                        // marks this payment as paying a Bill

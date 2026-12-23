@@ -1,11 +1,13 @@
 // NEXUS v4 engine: closing goals, savings, quiet days and the day-by-day view (NEXUS-V4.md section 4.4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NexusService, type CloseGoalInput } from '../src/service.js';
+import { ClosedGoalError, NexusService, type CloseGoalInput } from '../src/service.js';
 import { MemoryStore } from '../src/store.js';
 import { defaultData } from '../src/seed.js';
 import { runNexusTool } from '../src/ai-tools.js';
 import type { DateStr } from '../src/types.js';
+import { dayScale } from '../src/engines/days.js';
+import { groupCategories, summarize } from '../src/engines/ledger.js';
 
 const B = (n: number) => Math.round(n * 100);
 const TODAY = '2026-11-20';
@@ -256,6 +258,20 @@ test('transactions cannot fund a closed goal, but its old ones can still be corr
   svc.addTransaction(save(pc));
 });
 
+test('money of a closed goal cannot be voided until the goal is reopened', () => {
+  for (const input of [{ outcome: 'kept' }, { outcome: 'dropped' }, fromSavings(B(28_000))] as CloseGoalInput[]) {
+    const { svc, pc } = setup();
+    const fund = svc.getTransactions().find(t => t.goalId === pc)!.id;
+    svc.closeGoal(pc, input);
+    rejects(svc, () => svc.voidTransaction(fund), /Goal is closed/);
+    assert.throws(() => svc.voidTransaction(fund), (e: unknown) => e instanceof ClosedGoalError && e.goalId === pc);
+    assert.equal(svc.getSavings().deficit, 0);
+    svc.reopenGoal(pc);
+    svc.voidTransaction(fund);
+    svc.unvoidTransaction(fund);
+  }
+});
+
 test('safe to spend never reserves more than the goal still needs', () => {
   const svc = new NexusService(new MemoryStore(), () => TODAY);
   svc.updateAccount('acc_bank', { openingBalance: B(20_000) });
@@ -278,6 +294,91 @@ test('budget projection appears from day 5 and uses the pace so far', () => {
   assert.equal('projectedRemaining' in at('2026-11-04').getBudgets().lines[0]!, false);
   assert.equal(at('2026-11-05').getBudgets().lines[0]!.projectedRemaining, 0);            // 1,000 ÷ 5 × 30 = 6,000
   assert.equal(at('2026-11-10').getBudgets().lines[0]!.projectedRemaining, B(3_000));
+});
+
+test('budget page figures: time left, money per day, categories without a budget', () => {
+  const svc = new NexusService(new MemoryStore(), () => '2026-12-22');       // 10 days left of 31, today included
+  svc.setPlans({ cat_food: B(3_000), cat_transport: B(500) });
+  const spend = (categoryId: string, amount: number, date: string) => svc.addTransaction({ type: 'expense', amount: B(amount), accountId: 'acc_bank', categoryId, date });
+  spend('cat_food', 1_955, '2026-12-10');
+  spend('cat_transport', 620, '2026-12-11');
+  spend('cat_fun', 90, '2026-12-12');
+  const b = svc.getBudgets();
+  assert.equal(Math.round(b.timeLeft * 100), 29);
+  assert.deepEqual(b.lines.map(l => [l.remaining, l.perDay, l.over]), [[B(1_045), B(104), false], [B(-120), 0, true]]);
+  assert.equal(b.unplanned.find(u => u.categoryId === 'cat_fun')!.spent, B(90));
+  assert.ok(!b.unplanned.some(u => u.categoryId === 'cat_food'));
+  svc.addTransaction({ type: 'income', amount: B(1_000), withheld: B(30), accountId: 'acc_bank', categoryId: 'cat_salary', date: '2026-11-30' });
+  spend('cat_food', 300, '2026-11-30'); spend('cat_food', 600, '2026-09-01'); spend('cat_food', 999, '2026-08-31');
+  svc.addBill({ name: 'Net', amount: B(600), categoryId: 'cat_home', accountId: 'acc_bank', cadence: 'monthly', dueDay: 25, isSubscription: false });
+  svc.addBill({ name: 'iCloud', amount: B(1_200), categoryId: 'cat_subs', accountId: 'acc_bank', cadence: 'yearly', dueDay: 1, dueMonth: 3, isSubscription: true });
+  assert.deepEqual(svc.getPlanSummary(), { budgetLeft: B(925), billsDue: B(600), goalsSaved: 0, billsPerMonth: B(700), subscriptions: { count: 1, perMonth: B(100) }, previousIncome: B(970) });
+  assert.equal(svc.getAverageSpent('cat_food'), B(300));                     // Sep, Oct, Nov
+});
+
+test('bill route: overdue bills come before today and the route ends at safe-to-spend', () => {
+  const svc = new NexusService(new MemoryStore(), () => '2026-12-22');
+  svc.updateAccount('acc_bank', { openingBalance: B(6_000) });
+  const bill = (name: string, amount: number, dueDay: number) => svc.addBill({ name, amount: B(amount), dueDay, categoryId: 'cat_home', accountId: 'acc_bank', cadence: 'monthly', isSubscription: false, startDate: '2026-12-01' }).id;
+  const rent = bill('Rent', 4_500, 5), net = bill('Net', 599, 15);
+  bill('Today', 100, 22); bill('Spotify', 69, 27);
+  svc.updateSettings({ monthlyTaxReserve: B(500) });
+  svc.payBill(rent, { date: '2026-12-05' });
+  const r = svc.getBillRoute();                                              // 1,500 left after rent
+  assert.deepEqual(r.past.map(b => [b.name, b.overdue, b.after]), [['Rent', false, undefined], ['Net', true, B(901)]]);
+  assert.deepEqual(r.next.map(b => [b.name, b.after]), [['Today', B(801)], ['Spotify', B(732)]]);
+  assert.deepEqual([r.available, r.overdue, r.end], [B(1_500), B(599), B(232)]);
+  assert.equal(r.end, svc.getSafeToSpend().safeToSpend);
+  svc.payBill(net);
+  assert.deepEqual([svc.getBillRoute().overdue, svc.getBillRoute().end], [0, B(232)]);
+  svc.updateSettings({ monthlyTaxReserve: B(1_000) });
+  assert.equal(svc.getBillRoute().end, B(-268));                             // short, not floored
+  assert.equal(svc.getSafeToSpend().shortfall, B(268));
+});
+
+test('goal plan: suggested saving reaches the date, and the chart leaves room to move', () => {
+  const svc = new NexusService(new MemoryStore(), () => '2026-07-31');
+  svc.updateAccount('acc_savings', { openingBalance: B(10_000) });
+  for (const [date, months] of [['2026-10-31', 3], ['2026-11-30', 4], ['2027-02-28', 7], ['2027-07-30', 11], ['2026-08-15', 1]] as const) {
+    const m = svc.getSuggestedMonthly(B(20_000), date);
+    assert.equal(m, Math.ceil(20_000 / months / 100) * B(100), date);
+    const id = svc.addGoal({ name: date, target: B(20_000), monthlyContribution: m, targetDate: date }).id;
+    const g = svc.getGoals().find(x => x.goalId === id)!;
+    assert.equal(g.status === 'behind', date === '2026-08-15', date);        // under a month away: no monthly saving is in time
+    assert.ok(svc.getGoalPlan(id).max >= m && svc.getGoalPlan(id).span >= months);
+  }
+  assert.equal(svc.getSuggestedMonthly(0), 0);
+  const free = svc.addGoal({ name: 'No date', target: B(12_000), monthlyContribution: 0 }).id;
+  assert.deepEqual(svc.getGoalPlan(free), { left: B(12_000), months: null, deadline: null, suggested: B(500), span: 36, max: B(1_500) });
+  svc.updateGoal(free, { target: B(1_000) });
+  svc.assignSavings(free, B(1_000));
+  assert.equal(svc.getGoalPlan(free).months, 0);
+});
+
+test('a goal can start with unassigned savings, in one save; assigning can be undone', () => {
+  const { svc, trip, saves } = setup();                                       // 17,000 unassigned
+  rejects(svc, () => svc.addGoal({ name: 'X', target: B(20_000), monthlyContribution: 0 }, B(17_001)), /unassigned/);
+  const n = saves(), id = svc.addGoal({ name: 'X', target: B(20_000), monthlyContribution: 0 }, B(7_000)).id;
+  assert.equal(saves(), n + 1);
+  assert.deepEqual([svc.getSavings().unassigned, svc.getGoals().find(g => g.goalId === id)!.saved], [B(10_000), B(7_000)]);
+  const before = svc.snapshot();
+  svc.assignSavings(trip, B(2_000));
+  svc.unassignSavings(trip, B(2_000));
+  assert.deepEqual(svc.snapshot(), before);
+  rejects(svc, () => svc.unassignSavings(trip, B(5_001)), /more than/);
+  svc.unassignSavings(id, B(7_000));
+  assert.equal('earmarked' in goalOf(svc, id), false);
+});
+
+test('whatIf shows exactly what closing a goal does, and saves nothing', () => {
+  for (const input of [fromSavings(B(29_000)), { outcome: 'bought_elsewhere', amount: B(31_000) }, { outcome: 'kept' }, { outcome: 'dropped' }] as CloseGoalInput[]) {
+    const { svc, pc } = setup();
+    const before = svc.snapshot();
+    const seen = svc.whatIf(s => { s.closeGoal(pc, input); return numbers(s); });
+    assert.deepEqual(svc.snapshot(), before);
+    svc.closeGoal(pc, input);
+    assert.deepEqual(numbers(svc), seen);
+  }
 });
 
 test('AI tools report the projection in baht', async () => {
@@ -322,6 +423,156 @@ test('days: February has 28 or 29 days, and an empty ledger has no missed days',
   assert.equal(days('2027-02-10').some(d => d.state === 'missed'), false);
 });
 
+test('daily chart scale: 80th percentile rounded up to 100, at least 200', () => {
+  const svc = new NexusService(new MemoryStore(), () => '2026-11-10');
+  assert.equal(dayScale(svc.getDays()), B(200));
+  const spend = (d: number, amount: number) => svc.addTransaction({ type: 'expense', amount: B(amount), accountId: 'acc_bank', categoryId: 'cat_food', date: `2026-11-${String(d).padStart(2, '0')}` });
+  for (let d = 1; d <= 8; d++) spend(d, 210 + d);
+  spend(9, 5_000); spend(10, 6_000);
+  assert.equal(dayScale(svc.getDays()), B(300));    // the two expensive days do not set the scale
+  // p80 is 218: an allowance up to twice that must fit in the chart, a larger one is ignored
+  assert.equal(dayScale(svc.getDays(), B(100)), B(300));
+  assert.equal(dayScale(svc.getDays(), B(350)), B(400));
+  assert.equal(dayScale(svc.getDays(), B(436)), B(500));
+  assert.equal(dayScale(svc.getDays(), B(437)), B(300));
+});
+
+test('today: an even share of what was free this morning, or the average without regular income', () => {
+  const svc = new NexusService(new MemoryStore(), () => TODAY);       // 11 days left
+  svc.updateAccount('acc_bank', { openingBalance: B(11_000) });
+  svc.addTransaction({ type: 'expense', amount: B(1_100), accountId: 'acc_bank', categoryId: 'cat_food' });
+  assert.deepEqual(svc.getToday(), { spent: B(1_100), allowance: B(1_000), left: B(-100) });
+  svc.updateSettings({ monthlyTaxReserve: B(20_000) });               // nothing was free: no allowance from thin air
+  assert.deepEqual(svc.getToday(), { spent: B(1_100), allowance: 0, left: B(-1_100) });
+  svc.updateSettings({ incomeMode: 'none' });
+  assert.deepEqual(svc.getToday(), { spent: B(1_100), allowance: B(1_100), left: 0 });
+});
+
+test('ledger summary: a goal bought with savings is an expense, but not in the category map', () => {
+  const { svc, pc } = setup();
+  svc.addTransaction({ type: 'income', amount: B(5_000), accountId: 'acc_bank', categoryId: 'cat_salary' });
+  svc.voidTransaction(svc.addTransaction({ type: 'expense', amount: B(999), accountId: 'acc_bank', categoryId: 'cat_fun' }).id);
+  const before = summarize(svc.getTransactions());
+  svc.closeGoal(pc, fromSavings(B(28_000)));
+  const s = summarize(svc.getTransactions({ includeVoided: true }));
+  assert.equal(s.expense, before.expense + B(28_000));
+  assert.equal(s.net, s.income - s.expense);
+  assert.deepEqual([s.spent, s.byCategory], [before.spent, before.byCategory]);
+  assert.equal(s.byCategory.reduce((a, c) => a + c.amount, 0), s.spent);
+});
+
+test('category map: at most 7 groups, the smallest ones together', () => {
+  const cats = (n: number) => Array.from({ length: n }, (_, i) => ({ categoryId: `c${i}`, amount: B(100 - i) }));
+  assert.equal(groupCategories(cats(7)).length, 7);
+  const g = groupCategories(cats(9));
+  assert.equal(g.length, 7);
+  assert.deepEqual(g.at(-1)!.categoryIds, ['c6', 'c7', 'c8']);
+  assert.equal(g.at(-1)!.amount, B(94 + 93 + 92));
+  assert.ok(Math.abs(g.reduce((a, x) => a + x.share, 0) - 1) < 1e-9);
+  assert.deepEqual(groupCategories([]), []);
+});
+
+test('days of an earlier cycle: no today or future, and forgotten days still show', () => {
+  const svc = new NexusService(new MemoryStore(), () => TODAY);
+  svc.addTransaction({ type: 'expense', amount: B(60), accountId: 'acc_bank', categoryId: 'cat_food', date: '2026-10-10' });
+  const days = svc.getDays(TODAY, { from: '2026-10-01', to: '2026-11-01' });
+  assert.equal(days.length, 31);
+  assert.deepEqual([...new Set(days.map(d => d.state))], ['before_start', 'logged', 'missed']);
+});
+
+test('entry preview says what the home page will show after saving', () => {
+  const svc = new NexusService(new MemoryStore(), () => TODAY);       // 11 days left
+  svc.updateAccount('acc_bank', { openingBalance: B(11_000) });
+  const entry = (o: object) => ({ type: 'expense' as const, amount: B(300), accountId: 'acc_bank', categoryId: 'cat_food', date: TODAY, ...o });
+  const same = (o: object, editId?: string) => {
+    const before = svc.snapshot(), p = svc.previewEntry(entry(o), editId);
+    assert.deepEqual(svc.snapshot(), before);                          // a preview never saves
+    const id = editId ? svc.updateTransaction(editId, entry(o)).id : svc.addTransaction(entry(o)).id;
+    if (p.kind === 'today') assert.equal(p.left, svc.getToday().left);
+    if (p.kind === 'per_day') assert.equal(p.perDay, svc.getToday().allowance);
+    if (p.kind === 'runway') assert.equal(p.days, svc.getRunway().days);
+    return { p, id };
+  };
+  const first = same({});
+  assert.deepEqual(first.p, { kind: 'today', left: B(700) });
+  assert.deepEqual(same({ amount: B(1_200) }, first.id).p, { kind: 'today', left: B(-200) });   // replaced, not added
+  assert.deepEqual(same({ amount: B(1_100), date: '2026-11-19' }).p, { kind: 'per_day', perDay: B(900) });
+  assert.deepEqual(same({ type: 'income', categoryId: 'cat_salary', amount: B(2_200) }).p, { kind: 'per_day', perDay: B(1_100) });
+  assert.deepEqual(same({ type: 'transfer', categoryId: undefined, toAccountId: 'acc_savings', amount: B(1_100) }).p, { kind: 'per_day', perDay: B(1_000) });
+  svc.updateSettings({ incomeMode: 'none' });
+  assert.equal(same({}).p.kind, 'runway');
+  assert.equal(same({ type: 'income', categoryId: 'cat_other_in' }).p.kind, 'runway');
+});
+
+test('withholding tax: the account gets the amount after tax, the tax page still sees the full amount', () => {
+  const svc = new NexusService(new MemoryStore(), () => TODAY);       // 11 days left
+  svc.updateAccount('acc_bank', { openingBalance: B(11_000) });
+  svc.addTransaction({ type: 'expense', amount: B(200), accountId: 'acc_bank', categoryId: 'cat_food', date: '2026-11-19' });
+  const before = numbers(svc);
+  const bank = () => svc.getAccounts().find(a => a.id === 'acc_bank')!.balance;
+  const job = { type: 'income' as const, amount: B(4_500), withheld: B(135), accountId: 'acc_bank', categoryId: 'cat_freelance', date: TODAY };
+  const check = (net: number, gross: number, withheld: number) => {
+    assert.equal(bank(), B(10_800 + net));
+    assert.equal(svc.getSafeToSpend().available, B(10_800 + net));
+    assert.equal(svc.getRunway().spendable, B(10_800 + net));
+    assert.equal(svc.getRunway().incomeInWindow, B(net));
+    assert.equal(svc.getCashFlow(1)[0]!.income, B(net));
+    const s = summarize(svc.getTransactions());
+    assert.deepEqual([s.income, s.net], [B(net), B(net - 200)]);
+    const { actual } = svc.getTax(2026);
+    assert.deepEqual([actual.totalGross, actual.withheld], [B(gross), B(withheld)]);
+  };
+  const p = svc.previewEntry(job);
+  const t = svc.addTransaction(job);
+  check(4_365, 4_500, 135);
+  assert.deepEqual(p, { kind: 'per_day', perDay: svc.getToday().allowance });
+
+  const edit = { ...job, amount: B(5_000), withheld: B(150) };
+  const p2 = svc.previewEntry(edit, t.id);
+  svc.updateTransaction(t.id, edit);
+  check(4_850, 5_000, 150);
+  assert.deepEqual(p2, { kind: 'per_day', perDay: svc.getToday().allowance });
+
+  const { withheld: _, ...noTax } = job;
+  const p3 = svc.previewEntry(noTax, t.id);                            // the old tax must not linger in the preview
+  svc.updateTransaction(t.id, { ...noTax, withheld: null } as object);
+  check(4_500, 4_500, 0);
+  assert.deepEqual(p3, { kind: 'per_day', perDay: svc.getToday().allowance });
+
+  svc.updateTransaction(t.id, { withheld: B(135) });
+  check(4_365, 4_500, 135);
+  svc.voidTransaction(t.id);
+  assert.deepEqual(numbers(svc), before);
+  svc.unvoidTransaction(t.id);
+  check(4_365, 4_500, 135);
+});
+
+test('entry preview without any spending has no runway, and a bill paid today is not everyday spending', () => {
+  const svc = new NexusService(new MemoryStore(), () => TODAY);
+  const income = { type: 'income' as const, amount: B(500), accountId: 'acc_bank', categoryId: 'cat_other_in', date: TODAY };
+  const bill = svc.addBill({ name: 'Net', amount: B(599), categoryId: 'cat_home', accountId: 'acc_bank', cadence: 'monthly', dueDay: 25, isSubscription: false });
+  const paid = svc.payBill(bill.id);
+  assert.equal(svc.previewEntry({ type: 'expense', amount: B(650), accountId: 'acc_bank', categoryId: 'cat_home', date: TODAY }, paid.id).kind, 'per_day');
+  svc.updateBill(bill.id, { active: false });
+  svc.updateSettings({ incomeMode: 'none' });
+  assert.deepEqual(svc.previewEntry(income), { kind: 'runway', days: null, lowData: true });
+});
+
+test('search finds notes, categories, accounts, goals and transfers', () => {
+  const { svc, pc } = setup();
+  const n = (text: string) => svc.getTransactions({ text }).length;
+  svc.addTransaction({ type: 'transfer', amount: B(50), accountId: 'acc_bank', toAccountId: 'acc_tmw' });
+  svc.addTransaction({ type: 'expense', amount: B(40), accountId: 'acc_tmw', categoryId: 'cat_transport', note: 'BTS' });
+  assert.equal(n('โอน'), 2);
+  assert.equal(n('pc'), 1);
+  assert.equal(n('bts'), 1);
+  assert.equal(n(svc.getAccounts().find(a => a.id === 'acc_tmw')!.name), 2);      // from and to
+  assert.equal(n(svc.getCategories().find(c => c.id === 'cat_food')!.name), 1);
+  svc.closeGoal(pc, fromSavings(B(25_000)));
+  assert.equal(n('pc'), 2);                                                       // the purchase too
+  assert.equal(n('ไม่มีคำนี้'), 0);
+});
+
 test('quiet days: no future days, no days with transactions, and they can be undone', () => {
   const { svc } = setup();
   rejects(svc, () => svc.markQuietDay('2026-11-21'), /future/);
@@ -351,4 +602,26 @@ test('a v4 backup round-trips with its new fields', () => {
   const copy = new NexusService(new MemoryStore(), () => TODAY);
   copy.replaceAll(JSON.parse(JSON.stringify(svc.snapshot())));
   assert.deepEqual(copy.snapshot(), svc.snapshot());
+});
+
+test('a new goal can be removed while nothing refers to it', () => {
+  const { svc, pc, saves } = setup();
+  const before = svc.snapshot(), was = numbers(svc);
+  const id = svc.addGoal({ name: 'Phone', target: B(9_000), monthlyContribution: B(500) }, B(1_000)).id;
+  const n = saves();
+  svc.removeGoal(id);
+  assert.equal(saves(), n + 1);
+  assert.deepEqual(svc.snapshot(), before);
+  assert.deepEqual(numbers(svc), was);
+
+  // goals with entries stay, even when the only entry is voided or the goal is closed
+  const refused = (goalId: string, why: RegExp) => { const d = svc.snapshot(); assert.throws(() => svc.removeGoal(goalId), why); assert.deepEqual(svc.snapshot(), d); };
+  refused(pc, /has transactions/);
+  const g2 = svc.addGoal({ name: 'Bag', target: B(900), monthlyContribution: 0 }).id;
+  svc.voidTransaction(svc.contributeToGoal(g2, B(100), 'acc_bank').id);
+  refused(g2, /has transactions/);
+  const g3 = svc.addGoal({ name: 'Hat', target: B(300), monthlyContribution: 0 }).id;
+  svc.closeGoal(g3, { outcome: 'dropped' });
+  refused(g3, /closed/);
+  refused('goal_nope', /Unknown goal/);
 });
