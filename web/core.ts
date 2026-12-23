@@ -9,7 +9,7 @@ export const APP_VERSION = '4.0.0';
 const { esc, baht } = U;
 
 export const storage = safeStorage();
-const store = new LocalStorageStore(storage.ls);
+export const store = new LocalStorageStore(storage.ls);
 export const firstRun = !store.exists();
 export const svc = new NexusService(store);
 

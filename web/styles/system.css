@@ -101,3 +101,5 @@
 .s-rest summary { display: flex; align-items: center; min-height: 48px; border-top: 1px solid var(--l); font-weight: 600; cursor: pointer; }
 #s-prob { padding: 0 12px; }
 #s-prob:not(:empty) { padding-bottom: 8px; }
+#rescue p { margin-top: 6px; }
+#rescue h1 { line-height: inherit; }

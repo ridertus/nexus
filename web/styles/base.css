@@ -127,6 +127,7 @@ button.kv2 .i { width: 18px; height: 18px; color: var(--d); }
 .toast { position: fixed; z-index: 60; right: 0; bottom: calc(var(--nav-h) + var(--safe-b) + 12px); display: none; align-items: center; gap: 12px; width: calc(100% - 36px); max-width: 360px; min-height: 66px; padding: 9px 14px 9px 18px; background: var(--a); color: var(--on-a); }
 .toast.on { display: flex; }
 body:has(#onb) .toast { bottom: calc(var(--safe-b) + 140px); }
+body:has(#rescue) .toast { top: calc(env(safe-area-inset-top, 0px) + 8px); bottom: auto; }
 .toast.err { background: var(--w); }
 .t-msg { flex: 1; font-size: 17px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .t-h { display: block; font-size: 13px; letter-spacing: .08em; }

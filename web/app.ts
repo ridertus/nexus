@@ -1,6 +1,6 @@
 // NEXUS PWA: shell, routes and events. Pages are in views/. Engine = ../src (same code and tests as the CLI).
 import { parseDate } from '../src/dates.js';
-import { APP_VERSION, bkkTime, cycleAt, env, firstRun, keepStorage, prefs, prevDay, svc } from './core.js';
+import { APP_VERSION, bkkTime, cycleAt, env, firstRun, keepStorage, prefs, prevDay, store, svc } from './core.js';
 import { drawTopo } from './topo.js';
 import { accountActions, viewAccounts, viewCategories } from './views/accounts.js';
 import { afterBackup, backupActions, viewBackup } from './views/backup.js';
@@ -9,10 +9,11 @@ import { shouldBoot, showBootLog } from './views/boot.js';
 import { openEditTx, openQuickAdd } from './views/entry.js';
 import { afterGoals, goalAction, goalForm, viewGoals } from './views/goals.js';
 import { afterHome, homeAction, viewHome } from './views/home.js';
-import { problemActions } from './views/problems.js';
 import { afterLedger, ledgerAction, viewLedger } from './views/ledger.js';
 import { onboarding, onboardingActions, onboardingOpen } from './views/onboarding.js';
 import { afterBudget, openPlan, planAction, PLANS, planTop, viewBudget } from './views/plan.js';
+import { problemActions } from './views/problems.js';
+import { rescue, rescueOpen } from './views/rescue.js';
 import { afterSettings, settingsActions, viewSettings } from './views/settings.js';
 import { afterSystem, systemActions, viewSystem } from './views/system.js';
 import { taxActions, viewTax } from './views/tax.js';
@@ -62,6 +63,15 @@ function route(): Route {
 }
 
 function render() {
+  if (rescueOpen()) return;
+  try { draw(); } catch (e) {
+    const { broken } = svc.check();
+    if (!broken.length && !store.unreadable) throw e;
+    return rescue(broken);
+  }
+  if (store.unreadable) rescue();    // another tab may have left it like this
+}
+function draw() {
   const r = route();
   const navKey = r.page === 'more' && r.sub === 'tax' ? 'tax' : r.page;
   $$('[data-nav]').forEach(a => a.getAttribute('data-nav') === navKey ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
@@ -127,15 +137,16 @@ document.addEventListener('keydown', e => {
     if (k) { e.preventDefault(); const btn = el.querySelector<HTMLButtonElement>(`[data-k="${k}"]`); if (btn && !btn.disabled) btn.click(); }
     return;
   }
-  if (!U.sheetOpen() && !typing && !onboardingOpen() && (e.key === 'n' || e.key === 'N' || e.key === '+')) { e.preventDefault(); openQuickAdd(); }
+  if (!U.sheetOpen() && !typing && !onboardingOpen() && !rescueOpen() && (e.key === 'n' || e.key === 'N' || e.key === '+')) { e.preventDefault(); openQuickAdd(); }
 });
 
 document.addEventListener('click', e => { if ((e.target as HTMLElement).closest('.skip')) { e.preventDefault(); $('#view')!.focus(); } });
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
-window.addEventListener('storage', e => { if (e.key === 'nexus.rev' && !U.sheetOpen()) render(); });
+window.addEventListener('storage', e => { if (e.key !== 'nexus.rev') return; if (rescueOpen()) location.reload(); else if (!U.sheetOpen()) render(); });
 document.addEventListener('visibilitychange', () => { // new day / other tab
   if (document.hidden || U.sheetOpen()) return;
   render();
+  if (rescueOpen()) return;
   // installed PWAs often resume instead of reloading on a new day: show the day's boot log here too
   if (shouldBoot() && !U.sheetOpen() && !$('#boot')) showBootLog();
 });
@@ -146,7 +157,8 @@ window.addEventListener('beforeinstallprompt', (e: any) => { e.preventDefault();
 env.render = render;
 shell();
 render();
-if (firstRun || !prefs.onboarded) onboarding();
+if (rescueOpen()) { /* nothing else until the data is sorted out */ }
+else if (firstRun || !prefs.onboarded) onboarding();
 else {
   const q = new URLSearchParams(location.search);
   const add = q.get('add');
