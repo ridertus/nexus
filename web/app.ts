@@ -5,7 +5,7 @@ import { defaultData } from '../src/seed.js';
 import { daysBetween, parseDate } from '../src/dates.js';
 import { cycleAt, cycleLabel, env, firstRun, guard, maps, prefs, prevDay, setPrefs, storage, svc, tryDo } from './core.js';
 import { drawTopo } from './topo.js';
-import { afterHome, homeAction, homeEntryDate, viewHome } from './views/home.js';
+import { afterHome, homeAction, viewHome } from './views/home.js';
 import { catIcon, accIcon, ICON_CHOICES } from './icons.js';
 import { loadDemo } from './demo.js';
 import * as U from './ui.js';
@@ -1075,7 +1075,7 @@ document.addEventListener('click', e => {
   const d = t.dataset;
   if (d.act) {
     const a = d.act;
-    if (a === 'add') openQuickAdd($('#h-day') ? { date: homeEntryDate() } : {});
+    if (a === 'add') openQuickAdd(d.date ? { date: d.date } : {});
     else if (a === 'new-bill') billForm();
     else if (a === 'new-goal') goalForm();
     else if (a === 'new-acc') accountForm();

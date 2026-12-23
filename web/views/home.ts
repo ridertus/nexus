@@ -18,13 +18,6 @@ let picked: string | null = null;
 function selected(days: DaySummary[]): DaySummary {
   return days.find(d => d.date === picked) ?? days.find(d => d.state === 'today')!;
 }
-/** Date for a new entry started from Home: the picked day, but never a future one. */
-export function homeEntryDate(): string {
-  const today = svc.today();
-  const d = selected(svc.getDays()).date;
-  return d < today ? d : today;
-}
-
 /** Fixed-width figure. Screen readers get the text once, not digit by digit. */
 function figure(text: string, sr: string, cls = '') {
   const em = [...text].reduce((n, c) => n + (/[,.]/.test(c) ? .3 : .62), 0);
@@ -50,6 +43,7 @@ export function viewHome(): string {
     ${isNoData() ? '' : `<div class="h-two">${todayCard()}${asideCard()}</div>`}
     ${notices(today)}
     ${billList(today)}
+    ${budgetWarning()}
     ${hasEntries ? '<section id="h-log"></section>' : ''}
   </div>`;
 }
@@ -132,7 +126,7 @@ function drawDay() {
   $('#h-cur')!.style.setProperty('--at', String(i));
   const missed = days.filter(x => x.state === 'missed').length;
   $('#h-sel')!.innerHTML = `<div class="sp"><span class="dn">${esc(dayName(d.date))}</span><b>${esc(dayText(d))}</b></div>${
-    d.state === 'missed' ? `<button class="bt" data-h="quiet">ไม่ได้ใช้</button><button class="bt y" data-act="add">จดย้อนหลัง</button>`
+    d.state === 'missed' ? `<button class="bt" data-h="quiet">ไม่ได้ใช้</button><button class="bt y" data-act="add" data-date="${d.date}">จดย้อนหลัง</button>`
     : d.state === 'quiet' ? `<button class="bt" data-h="unquiet">เปลี่ยน</button>`
     : missed ? `<button class="bt o" data-h="missed">ลืมจด ${missed} วัน</button>` : ''}`;
   const m = maps();
@@ -226,6 +220,21 @@ function billLine(b: UpcomingBill, today: string) {
   return `<div class="li"><strong class="day ${n < 0 ? 'late' : ''}" aria-hidden="true">${parseDate(b.due).d}</strong>
     <span class="tx"><b>${esc(b.name)}</b><small class="${n < 3 ? 'late' : ''}">${n < 0 ? `เลยกำหนด ${-n} วัน` : U.relDays(n)}<span class="sr"> ครบกำหนด ${U.dShort(b.due)}</span></small></span>
     <strong>${num(b.amount)}</strong><button class="bt" data-pay="${b.billId}" aria-label="บันทึกว่าจ่าย ${esc(b.name)} แล้ว">จ่ายแล้ว</button></div>`;
+}
+
+/** One row for categories that are over, or will be at this pace. Nothing when all is well. */
+function budgetWarning() {
+  const over = svc.getBudgets().lines
+    .map(l => ({ name: l.name, over: l.over, by: l.over ? -l.remaining : -(l.projectedRemaining ?? 0) }))
+    .filter(l => l.by > 0)
+    .sort((a, b) => Number(b.over) - Number(a.over) || b.by - a.by);
+  if (!over.length) return '';
+  const text = (l: typeof over[number]) => l.over ? `${l.name} เกินแล้ว ${num(l.by)}` : `${l.name} คาดว่าจะเกิน ${num(Math.ceil(l.by / 100) * 100)}`;
+  const now = over.filter(l => l.over).length, soon = over.length - now;
+  const title = now ? `เกินงบ ${now} หมวด${soon ? ` อาจเกินอีก ${soon}` : ''}` : `งบอาจไม่พอ ${soon} หมวด`;
+  const rest = over.length - 2;
+  return `<a class="li h-bud" href="#plan-budget">${ic('alert').replace('<svg', '<svg class="i"')}
+    <span class="tx"><b>${title}</b><small>${over.slice(0, 2).map(l => esc(text(l))).join('<br>')}${rest > 0 ? `<br>และอีก ${rest} หมวด` : ''}</small></span>${ic('chevron').replace('<svg', '<svg class="i"')}</a>`;
 }
 
 // ---------------- events ----------------

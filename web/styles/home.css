@@ -49,3 +49,5 @@
 .h-first .bt { width: 100%; }
 .h-kv { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--l); }
 .h-kv b { white-space: nowrap; }
+.h-bud { margin-top: 12px; padding: 8px 8px 8px 12px; border-bottom: 0; border-left: 3px solid var(--w); background: var(--c); text-decoration: none; }
+.h-bud svg { color: var(--w); }
