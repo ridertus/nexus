@@ -1,6 +1,7 @@
 // Small UI toolkit: escaping, formatting, Thai dates, sheet, toast, haptics.
 import { formatBaht } from '../src/money.js';
 import { parseDate, todayBangkok } from '../src/dates.js';
+import { ACCENTS } from './accents.js';
 import { ICONS } from './icons.js';
 
 export const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T | null;
@@ -20,15 +21,6 @@ export function bahtParts(s: number) {
   const st = abs % 100;
   return { neg: s < 0, int, dec: st ? '.' + String(st).padStart(2, '0') : '' };
 }
-/** Compact axis label: ฿12k, ฿1.2M */
-export function bahtCompact(s: number) {
-  const b = s / 100;
-  if (Math.abs(b) >= 1e6) return '฿' + (b / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
-  if (Math.abs(b) >= 1e3) return '฿' + (b / 1e3).toFixed(b >= 1e4 ? 0 : 1).replace(/\.0$/, '') + 'k';
-  return '฿' + Math.round(b);
-}
-
-const DOW = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
 const DOW_LONG = ['วันอาทิตย์', 'วันจันทร์', 'วันอังคาร', 'วันพุธ', 'วันพฤหัสบดี', 'วันศุกร์', 'วันเสาร์'];
 export const MON = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 export const be = (y: number) => y + 543;
@@ -47,7 +39,6 @@ export function dHeader(d: string, today = todayBangkok()) {
   const p = parseDate(d);
   return `${DOW_LONG[dow(d)]} ${p.d} ${MON[p.m - 1]}${p.y !== t.y ? ' ' + be(p.y) : ''}`;
 }
-export const dowShort = (d: string) => DOW[dow(d)]!;
 export function relDays(n: number) {
   if (n === 0) return 'วันนี้';
   if (n === 1) return 'พรุ่งนี้';
@@ -84,6 +75,8 @@ export interface Prefs {
   name?: string;
   /** Last Bangkok date the Daily Boot Log was shown, 'YYYY-MM-DD'. */
   lastBoot?: string;
+  /** The browser was asked to keep the data for good (after the first entry). */
+  askedKeep?: boolean;
   /** Show the Daily Boot Log on the first open of the day (default on). */
   bootLog?: boolean;
 }
@@ -105,8 +98,7 @@ export function loadPrefs(): Prefs {
 }
 export function savePrefs(p: Prefs) { try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* ignore */ } }
 
-/** The four accents. v4 is dark only; `theme` stays in prefs untouched for going back to v3. */
-export const ACCENTS = [['#f2d02e', 'เหลือง'], ['#fffa00', 'เหลืองสด'], ['#7fe0e8', 'ฟ้า'], ['#ff8fbe', 'ชมพู']] as const;
+/** v4 is dark only; `theme` stays in prefs untouched for going back to v3. */
 export function applyAccent(p: Prefs) {
   const a = ACCENTS.find(([c]) => c === p.accent)?.[0] ?? ACCENTS[0][0];
   document.documentElement.style.setProperty('--a', a);
@@ -130,13 +122,24 @@ export function toast(msg: string, opts: { undo?: () => void; error?: boolean; a
   toastTimer = window.setTimeout(() => el!.classList.remove('on'), act ? 5000 : 2600);
 }
 
+export const hideToast = () => $('#toast')?.classList.remove('on');
+
 // ---------------- sheet (bottom sheet on phone, dialog on desktop) ----------------
-let current: { el: HTMLElement; scrim: HTMLElement; onClose?: () => void; prevFocus: Element | null } | null = null;
+/** Runs `close` when the user goes back (Android) or presses Esc, instead of leaving the page. Returns a function that stops watching. */
+export function onBack(close: () => void): () => void {
+  const Watcher = (window as any).CloseWatcher;
+  if (!Watcher) return () => {};
+  const w = new Watcher();
+  w.onclose = close;
+  return () => { w.onclose = null; w.destroy(); };
+}
+
+let current: { el: HTMLElement; scrim: HTMLElement; onClose?: () => void; prevFocus: Element | null; unwatch: () => void } | null = null;
 
 export interface SheetOpts { title?: string; head?: string; body: string; foot?: string; keypad?: string; cls?: string; onClose?: () => void; label?: string }
 export function openSheet(o: SheetOpts): HTMLElement {
   closeSheet(true);
-  if (o.keypad || o.foot) $('#toast')?.classList.remove('on');   // it would cover the keys or the buttons
+  if (o.keypad || o.foot) hideToast();   // it would cover the keys or the buttons
   const scrim = document.createElement('div');
   scrim.className = 'scrim';
   const el = document.createElement('div');
@@ -152,7 +155,7 @@ export function openSheet(o: SheetOpts): HTMLElement {
   document.body.append(scrim, el);
   scrim.onclick = () => closeSheet();
   el.querySelector('[data-close]')!.addEventListener('click', () => closeSheet());
-  current = { el, scrim, onClose: o.onClose, prevFocus };
+  current = { el, scrim, onClose: o.onClose, prevFocus, unwatch: onBack(() => closeSheet()) };
   document.body.style.overflow = 'hidden';
   // keyboard focus starts in the sheet and stays there
   el.tabIndex = -1;
@@ -174,8 +177,9 @@ export function openSheet(o: SheetOpts): HTMLElement {
 }
 export function closeSheet(silent = false) {
   if (!current) return;
-  const { el, scrim, onClose, prevFocus } = current;
+  const { el, scrim, onClose, prevFocus, unwatch } = current;
   current = null;
+  unwatch();
   el.classList.remove('on'); scrim.classList.remove('on');
   document.body.style.overflow = '';
   setTimeout(() => { el.remove(); scrim.remove(); }, 220);
@@ -187,8 +191,8 @@ export const sheetEl = () => current?.el ?? null;
 /** Confirm dialog for destructive or irreversible actions. */
 export function confirmSheet(o: { title: string; body: string; ok: string; danger?: boolean; onOk: () => void }) {
   const el = openSheet({
-    title: o.title, body: `<p style="font-size:15px">${o.body}</p>`,
-    foot: `<button class="btn" data-no style="flex:1">ยกเลิก</button><button class="btn ${o.danger ? 'danger' : 'primary'}" data-ok style="flex:1">${esc(o.ok)}</button>`,
+    title: o.title, body: `<div class="s-ask">${o.body}</div>`,
+    foot: `<button class="bt" data-no>ยกเลิก</button><button class="bt ${o.danger ? 'r' : 'y'}" data-ok>${esc(o.ok)}</button>`,
   });
   el.querySelector('[data-no]')!.addEventListener('click', () => closeSheet());
   el.querySelector('[data-ok]')!.addEventListener('click', () => { closeSheet(true); o.onOk(); });
@@ -200,4 +204,23 @@ export function download(name: string, text: string, type: string) {
   a.download = name;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/**
+ * Save a file and say what really happened. 'saved': the user chose a place and the whole file is there.
+ * 'sent': handed to the browser as a download, which never reports back. 'cancelled': no file.
+ */
+export async function saveFile(name: string, text: string, type: string): Promise<'saved' | 'sent' | 'cancelled'> {
+  const pick = (window as any).showSaveFilePicker;
+  let file: any;
+  if (pick) {
+    try { file = await pick.call(window, { suggestedName: name, types: [{ accept: { [type]: ['.' + name.split('.').pop()] } }] }); }
+    catch (e) { if ((e as Error).name === 'AbortError') return 'cancelled'; }   // any other reason: fall back to a download
+  }
+  if (!file) { download(name, text, type); return 'sent'; }
+  const blob = new Blob([text], { type }), w = await file.createWritable();
+  await w.write(blob);
+  await w.close();
+  if ((await file.getFile()).size !== blob.size) throw new Error('ไฟล์ที่ได้ไม่ครบ ลองเก็บที่อื่น');
+  return 'saved';
 }

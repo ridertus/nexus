@@ -1,0 +1,56 @@
+/* Bottom sheets (a dialog on wide screens), and the form parts inside them */
+.scrim { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .55); opacity: 0; transition: opacity .18s; }
+.scrim.on { opacity: 1; }
+.sheet { position: fixed; z-index: 51; inset: auto 0 0; display: flex; flex-direction: column; max-height: 94dvh; padding-bottom: var(--safe-b); background: var(--c); transform: translateY(100%); transition: transform .22s cubic-bezier(.2, .8, .2, 1); overscroll-behavior: contain; }
+.sheet.on { transform: none; }
+.sheet:focus { outline: none; }
+.sheet::before { content: ''; position: absolute; z-index: 1; left: 0; top: 0; width: 36px; height: 3px; background: var(--a); }
+.grab { position: absolute; left: calc(50% - 18px); top: 5px; width: 36px; height: 4px; background: var(--l2); }
+.sheet-h { display: flex; align-items: center; gap: 8px; flex: none; padding: 8px 6px 6px 16px; border-bottom: 1px solid var(--l); }
+.sheet-h h3 { flex: 1; font-size: 18px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.icon-btn { width: 44px; height: 44px; display: grid; place-items: center; flex: none; }
+.icon-btn svg { width: 22px; height: 22px; }
+.sheet-b { flex: 1; overflow-y: auto; padding: 14px 16px 16px; }
+.sheet-f { display: flex; flex-wrap: wrap; gap: 8px; flex: none; padding: 10px 16px 12px; border-top: 1px solid var(--l); }
+.sheet-f > .bt { flex: 1; }
+.sheet-f .bt[disabled] { background: var(--c2); border-color: var(--c2); color: var(--d); cursor: default; }
+@media (min-width: 900px) {
+  .sheet { inset: 50% auto auto 50%; width: 460px; max-height: 92dvh; transform: translate(-50%, -46%); opacity: 0; pointer-events: none; transition: .18s; box-shadow: 0 24px 60px rgba(0, 0, 0, .4); }
+  .sheet.on { transform: translate(-50%, -50%); opacity: 1; pointer-events: auto; }
+  .grab { display: none; }
+}
+
+/* form parts */
+.p-why { flex: 1 1 100%; font-size: 14px; text-align: center; color: var(--w); }
+.p-why:empty { display: none; }
+.fd { display: block; margin-top: 16px; }
+.sheet-b > .fd:first-child, form > .fd:first-child { margin-top: 0; }
+.fd > span, .p-day span { font-size: 15px; font-weight: 600; color: var(--d); }
+.fd > span .i { width: 18px; height: 18px; margin-right: 6px; vertical-align: -3px; }
+.fd input, .fd select, .p-day input { width: 100%; height: 52px; padding: 0 14px; background: var(--c2); border: 1px solid var(--l2); border-radius: 0; font-size: 18px; font-weight: 600; }
+.fd input, .fd select { display: block; margin-top: 5px; }
+.fd input::placeholder { color: var(--d); opacity: 1; font-weight: 400; }
+.fd input:focus, .fd select:focus, .p-day input:focus { outline: 2px solid var(--a); outline-offset: 0; }
+.fd small { display: block; margin-top: 5px; font-size: 14px; line-height: 1.45; color: var(--d); }
+.fr { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0 10px; margin-top: 16px; }
+.fr .fd { margin-top: 0; }
+.ck { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-top: 8px; cursor: pointer; }
+.ck input { width: 24px; height: 24px; flex: none; accent-color: var(--a); }
+.wr { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.wr .bt { min-height: 44px; padding: 0 13px; }
+.wr [aria-pressed=true] { background: var(--t); border-color: var(--t); color: #0b0c0d; }
+.op { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 0 12px; width: 100%; margin-top: 8px; padding: 12px 14px; background: var(--c2); text-align: left; }
+.op i { width: 14px; height: 14px; margin: 5px 0 0 3px; border: 2px solid var(--d); transform: rotate(45deg); }
+.op b { display: block; font-size: 17px; font-weight: 600; line-height: 1.3; }
+.op small { display: block; font-size: 14px; line-height: 1.4; color: var(--d); }
+.op[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--a); }
+.op[aria-pressed=true] i { background: var(--a); border-color: var(--a); }
+
+/* one amount on the number pad */
+.a-amt { margin-top: 12px; min-height: 66px; font-weight: 700; line-height: 1; white-space: nowrap; container-type: inline-size; }
+.a-amt span { font-size: min(64px, calc(100cqw / var(--n))); }
+.a-amt .z { color: #6c6d67; }
+.a-sum { min-height: 22px; color: var(--d); }
+.sheet-b > .fine:first-child { margin-top: 0; }
+.s-ask p { margin-top: 12px; }
+.s-file { display: block; margin: 8px 0; padding: 10px 12px; background: var(--c2); font-weight: 600; overflow-wrap: anywhere; }

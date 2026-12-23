@@ -137,11 +137,11 @@ function oldGoal(id: string) {
 }
 
 // ---------------- sheets ----------------
-const field = (id: string, label: string, v: string, ph: string, money = false) => `<label class="p-fd"><span>${label}</span><input id="${id}" value="${esc(v)}" placeholder="${esc(ph)}" autocomplete="off" ${money ? 'inputmode="decimal"' : 'maxlength="40"'}></label>`;
+const field = (id: string, label: string, v: string, ph: string, money = false) => `<label class="fd"><span>${label}</span><input id="${id}" value="${esc(v)}" placeholder="${esc(ph)}" autocomplete="off" ${money ? 'inputmode="decimal"' : 'maxlength="40"'}></label>`;
 const text = (el: HTMLElement, id: string) => ($(`#${id}`, el) as HTMLInputElement | null)?.value.trim() ?? '';
 /** Satang; 0 when empty, null when it is not an amount. */
 const money = (s: string) => { if (!s) return 0; try { const v = parseBaht(s); return v < 0 ? null : v; } catch { return null; } };
-const option = (attr: string, on: boolean, title: string, sub: string) => `<button type="button" class="p-op" ${attr} aria-pressed="${on}"><i aria-hidden="true"></i><span><b>${title}</b><small>${sub}</small></span></button>`;
+const option = (attr: string, on: boolean, title: string, sub: string) => `<button type="button" class="op" ${attr} aria-pressed="${on}"><i aria-hidden="true"></i><span><b>${title}</b><small>${sub}</small></span></button>`;
 const chips = (attr: string, items: { v: string; label: string; on: boolean }[]) => items.map(i => `<button type="button" class="bt" ${attr}="${esc(i.v)}" aria-pressed="${i.on}">${esc(i.label)}</button>`).join('');
 
 /** A sheet that recalculates on every change. The result stays in view above the button. `update` fills the parts and returns what is still missing, or '' when it can be saved. */
@@ -164,10 +164,10 @@ export function goalForm(id?: string) {
   let date = g ? g.targetDate : monthsAfter(today, 12), next: Pick<Goal, 'name' | 'target' | 'monthlyContribution' | 'targetDate'>, start = 0;
   form({
     title: g ? 'แก้ไขเป้าหมาย' : 'ตั้งเป้าใหม่', ok: g ? 'บันทึก' : 'เริ่มเป้านี้',
-    body: `${field('g-name', 'อยากได้อะไร', g?.name ?? '', 'เช่น ไปเที่ยวญี่ปุ่น')}${g ? '' : `<div class="p-wr">${chips('data-name', ['ท่องเที่ยว', 'มือถือใหม่', 'เงินสำรอง', 'คอร์สเรียน'].map(v => ({ v, label: v, on: false })))}</div>`}
+    body: `${field('g-name', 'อยากได้อะไร', g?.name ?? '', 'เช่น ไปเที่ยวญี่ปุ่น')}${g ? '' : `<div class="wr">${chips('data-name', ['ท่องเที่ยว', 'มือถือใหม่', 'เงินสำรอง', 'คอร์สเรียน'].map(v => ({ v, label: v, on: false })))}</div>`}
       ${field('g-target', 'ต้องใช้เงินเท่าไร (บาท)', g ? String(g.target / 100) : '', 'เช่น 30,000', true)}
       ${g || !unassigned ? '' : field('g-start', `เริ่มด้วยเงินออมที่ยังไม่มีเป้า (มี ${num(unassigned)})`, '', 'ไม่ใส่ก็ได้', true)}
-      <div class="p-fd"><span>อยากได้ภายใน</span></div><div class="p-wr" id="g-date"></div><label class="p-day"><span>หรือเลือกวันเอง</span><input type="date" id="g-day" min="${today}" value="${date ?? ''}"></label>`,
+      <div class="fd"><span>อยากได้ภายใน</span></div><div class="wr" id="g-date"></div><label class="p-day"><span>หรือเลือกวันเอง</span><input type="date" id="g-day" min="${today}" value="${date ?? ''}"></label>`,
     click: (b, el) => {
       if (b.dataset.name) { ($('#g-name', el) as HTMLInputElement).value = b.dataset.name; $('#g-target', el)!.focus(); }
       if (b.dataset.months) { date = Number(b.dataset.months) ? monthsAfter(today, Number(b.dataset.months)) : undefined; ($('#g-day', el) as HTMLInputElement).value = date ?? ''; }
@@ -211,8 +211,8 @@ function topUp() {
   const put = (x: typeof svc): string => from ? x.contributeToGoal(id, amount, from, to).id : x.assignSavings(id, amount).id;
   form({
     title: `เติมเงินให้ ${p.name}`, ok: 'เติมเงิน',
-    body: `${field('t-amt', 'จำนวน (บาท)', '', `เหลืออีก ${num(left)}`, true)}<div class="p-wr">${[500, 1000, 5000].filter(x => x * 100 < left).map(x => `<button type="button" class="bt" data-amt="${x}">${num(x * 100)}</button>`).join('')}<button type="button" class="bt" data-amt="${left / 100}">ครบเป้า ${num(left)}</button></div>
-      <div class="p-fd"><span>เอามาจาก</span></div><div id="t-from"></div><div id="t-to"></div>`,
+    body: `${field('t-amt', 'จำนวน (บาท)', '', `เหลืออีก ${num(left)}`, true)}<div class="wr">${[500, 1000, 5000].filter(x => x * 100 < left).map(x => `<button type="button" class="bt" data-amt="${x}">${num(x * 100)}</button>`).join('')}<button type="button" class="bt" data-amt="${left / 100}">ครบเป้า ${num(left)}</button></div>
+      <div class="fd"><span>เอามาจาก</span></div><div id="t-from"></div><div id="t-to"></div>`,
     click: (b, el) => {
       if (b.dataset.amt) ($('#t-amt', el) as HTMLInputElement).value = b.dataset.amt;
       if (b.dataset.from !== undefined) from = b.dataset.from;
@@ -224,7 +224,7 @@ function topUp() {
       if (to === from || !to) to = (accs.find(a => !a.spendable && a.id !== from) ?? accs.find(a => a.id !== from))?.id;
       $('#t-from', el)!.innerHTML = option('data-from=""', !from, 'เงินออมที่ยังไม่มีเป้า', `มี ${num(s.unassigned)} ไม่มีการโอนเงิน`)
         + accs.filter(a => a.spendable).map(a => option(`data-from="${esc(a.id)}"`, from === a.id, `โอนจาก ${esc(a.name)}`, `มี ${num(a.balance)}`)).join('');
-      $('#t-to', el)!.innerHTML = from ? `<div class="p-fd"><span>เก็บไว้ที่</span></div><div class="p-wr">${chips('data-to', accs.filter(a => a.id !== from).sort((a, b) => Number(a.spendable) - Number(b.spendable)).map(a => ({ v: a.id, label: a.name, on: a.id === to })))}</div>` : '';
+      $('#t-to', el)!.innerHTML = from ? `<div class="fd"><span>เก็บไว้ที่</span></div><div class="wr">${chips('data-to', accs.filter(a => a.id !== from).sort((a, b) => Number(a.spendable) - Number(b.spendable)).map(a => ({ v: a.id, label: a.name, on: a.id === to })))}</div>` : '';
       const out = $('.p-out', el)!, src = accs.find(a => a.id === from), dest = accs.find(a => a.id === to);
       if (!amount) { out.innerHTML = '<p>ใส่จำนวนเงิน แล้วจะบอกว่ายอดจะเป็นเท่าไร</p>'; return v === null ? 'จำนวนเงินไม่ถูกต้อง' : 'ใส่จำนวนเงิน'; }
       if (!from && amount > s.unassigned) { out.innerHTML = ''; return `เงินออมที่ยังไม่มีเป้ามี ${num(s.unassigned)}`; }
@@ -268,8 +268,8 @@ function closeForm() {
       ] as [typeof how, string, string][]).map(([k, t, d]) => option(`data-how="${k}"`, how === k, t, d)).join('');
       $('#c-pay', el)!.hidden = !pays;
       const buy = how === 'bought_from_savings', bank = banks.find(a => a.id === acc);
-      $('#c-buy', el)!.innerHTML = !buy ? '' : `${banks.length > 1 ? `<div class="p-fd"><span>จ่ายจากบัญชี</span></div><div class="p-wr">${chips('data-acc', banks.map(a => ({ v: a.id, label: `${a.name} ${num(a.balance)}`, on: a.id === acc })))}</div>` : ''}
-        <label class="p-fd"><span>จดในหมวด</span><select id="c-cat">${cats.map(c => `<option value="${esc(c.id)}" ${c.id === cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>`;
+      $('#c-buy', el)!.innerHTML = !buy ? '' : `${banks.length > 1 ? `<div class="fd"><span>จ่ายจากบัญชี</span></div><div class="wr">${chips('data-acc', banks.map(a => ({ v: a.id, label: `${a.name} ${num(a.balance)}`, on: a.id === acc })))}</div>` : ''}
+        <label class="fd"><span>จดในหมวด</span><select id="c-cat">${cats.map(c => `<option value="${esc(c.id)}" ${c.id === cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>`;
       $('[data-ok]', el)!.textContent = how === 'dropped' ? 'เลิกเป้านี้' : 'จบเป้านี้';
       const out = $('.p-out', el)!;
       const why = pays && !amount ? 'ใส่ยอดที่จ่ายจริง' : !buy ? '' : !bank ? 'ยังไม่มีบัญชีเงินออม' : amount! > room ? 'เงินออมไม่พอ' : amount! > bank.balance ? `${bank.name} มีไม่พอ` : '';

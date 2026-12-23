@@ -17,6 +17,14 @@ export function safeStorage(): { ls: Storage; persistent: boolean } {
   }
 }
 
+/** Browsers allow about 5 million characters. */
+export const STORAGE_LIMIT = 5 * 1024 * 1024;
+/** What is really in storage now, read again. `data` is null before the first save, or when it cannot be read. */
+export function storedData(ls: Storage): { size: number; data: NexusData | null } {
+  const text = ls.getItem(KEY) ?? '';
+  try { return { size: text.length, data: JSON.parse(text) }; } catch { return { size: text.length, data: null }; }
+}
+
 export class LocalStorageStore implements Store {
   private seenRev = '';
   constructor(private ls: Storage = safeStorage().ls) {}

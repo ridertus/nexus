@@ -5,7 +5,7 @@ import { received } from '../../src/engines/ledger.js';
 import { parseBaht } from '../../src/money.js';
 import { accIcon, catIcon } from '../icons.js';
 import { bindKeypad, evalExpr, fmtExpr, keypadHtml } from '../keypad.js';
-import { env, guard, maps, nextDay, prefs, prevDay, setPrefs, svc, tryDo } from '../core.js';
+import { env, guard, keepStorage, maps, nextDay, prefs, prevDay, setPrefs, svc, tryDo } from '../core.js';
 import * as U from '../ui.js';
 import { dayName, figureEm, icon, num, whole, wholeUp } from './parts.js';
 
@@ -198,6 +198,7 @@ function save() {
   U.closeSheet();
   env.render();
   if (x.editId) return U.toast('แก้ไขแล้ว');
+  if (!prefs.demo && !prefs.askedKeep) { setPrefs({ askedKeep: true }); void keepStorage(); }   // there is something to lose now
   const c = t.categoryId ? svc.getCategories(true).find(y => y.id === t.categoryId) : undefined;
   const sign = t.type === 'expense' ? '−' : t.type === 'income' ? '+' : '';
   U.toast(`บันทึก ${sign}${baht(t.type === 'income' ? received(t) : t.amount)}${c ? ' · ' + c.name : ''}`, { undo: () => { if (tryDo(() => svc.voidTransaction(t.id, 'undo'))) { env.render(); U.toast('เลิกทำแล้ว'); } } });

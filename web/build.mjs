@@ -9,7 +9,7 @@ fs.mkdirSync(out, { recursive: true });
 
 const r = await build({ entryPoints: [path.join(here, 'app.ts')], bundle: true, format: 'iife', target: 'es2020', minify: true, write: false, legalComments: 'none' });
 const js = r.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
-const css = ['base', 'legacy', 'home', 'entry', 'ledger', 'plan'].map(f => fs.readFileSync(path.join(here, 'styles', f + '.css'), 'utf8')).join('\n');
+const css = ['base', 'sheet', 'home', 'entry', 'ledger', 'plan', 'system'].map(f => fs.readFileSync(path.join(here, 'styles', f + '.css'), 'utf8')).join('\n');
 const html = fs.readFileSync(path.join(here, 'index.template.html'), 'utf8')
   .replace('/*CSS*/', () => css).replace('/*JS*/', () => js);
 fs.writeFileSync(path.join(out, 'index.html'), html);

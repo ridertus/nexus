@@ -1,5 +1,4 @@
 /* Entry page, and the number pad shared with amount sheets */
-.sheet:focus { outline: none; }
 .keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; flex: none; background: var(--l); border-top: 1px solid var(--l); }
 .keypad button { height: 54px; background: var(--bg); font-size: 25px; font-weight: 600; text-align: center; }
 .keypad button:active { background: var(--c2); }

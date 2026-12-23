@@ -2,7 +2,7 @@
 import { parseBaht } from '../src/money.js';
 import * as U from './ui.js';
 
-const { ic, baht } = U;
+const { ic } = U;
 
 export function keypadHtml(saveLabel: string) {
   const k = (v: string, label = v, name = label) => `<button type="button" data-k="${v}" aria-label="${name}">${label}</button>`;
@@ -38,16 +38,6 @@ export const fmtExpr = (expr: string) => expr.split('+').map(p => {
   return p && Number(i || '0').toLocaleString('en-US') + (d !== undefined ? '.' + d : '');
 }).join('+');
 
-export function amountDisplay(expr: string) {
-  const v = evalExpr(expr);
-  const plus = expr.includes('+');
-  const shown = !expr ? '0' : plus ? (() => { const p = U.bahtParts(v ?? 0); return p.int + p.dec; })() : fmtExpr(expr);
-  return {
-    html: `<span class="cur">฿</span><span class="v ${expr ? '' : 'ph'}">${shown}</span>`,
-    expr: plus ? `${expr.replace(/\+/g, ' + ')} = ${baht(v ?? 0)}` : '',
-    value: v,
-  };
-}
 export function bindKeypad(root: HTMLElement, get: () => string, set: (s: string) => void, onOk: () => void) {
   root.querySelectorAll<HTMLButtonElement>('[data-k]').forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.k!;

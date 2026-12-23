@@ -12,6 +12,9 @@ export const whole = (s: number) => Math.floor(s / 100).toLocaleString('en-US').
 /** Whole baht, rounded up: for amounts that are over or missing. */
 export const wholeUp = (s: number) => Math.ceil(s / 100).toLocaleString('en-US');
 
+/** Top of a page under the system page. */
+export const subTop = (en: string, th: string) => `<div class="s-top"><a href="#more" aria-label="กลับไปหน้าระบบ">${icon('back')}</a><div><div class="eb" aria-hidden="true">// SYSTEM / ${en}</div><h1 tabindex="-1">${th}</h1></div></div>`;
+
 export const icon = (name: string) => U.ic(name).replace('<svg', '<svg class="i"');
 
 /** Width of a figure in em, for sizing it to its box. */

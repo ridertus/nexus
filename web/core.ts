@@ -4,6 +4,8 @@ import { addDays, addMonths, cycleFor, parseDate, toDateStr, type DateRange } fr
 import { LocalStorageStore, safeStorage } from './browser-store.js';
 import * as U from './ui.js';
 
+export const APP_VERSION = '4.0.0';
+
 const { esc, baht } = U;
 
 export const storage = safeStorage();
@@ -16,6 +18,12 @@ export const setPrefs = (p: Partial<U.Prefs>) => { prefs = { ...prefs, ...p }; U
 
 /** Set by app.ts: views call these without importing the app. */
 export const env = { installEvt: null as any, render: () => {} };
+
+export const bkkTime = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+
+/** Will the browser keep the data even when space runs low? undefined = it does not say. */
+export const isKept = async (): Promise<boolean | undefined> => { try { return await navigator.storage?.persisted?.(); } catch { return undefined; } };
+export const keepStorage = async (): Promise<boolean | undefined> => { try { return await navigator.storage?.persist?.(); } catch { return undefined; } };
 
 export function maps() {
   const cats = new Map(svc.getCategories(true).map(c => [c.id, c]));

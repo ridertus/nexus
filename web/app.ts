@@ -1,57 +1,27 @@
-// NEXUS PWA — all views. Engine = ../src (same code + tests as the CLI).
-import type { Category, Account, Bill, Goal } from '../src/types.js';
-import { parseBaht } from '../src/money.js';
-import { defaultData } from '../src/seed.js';
-import { daysBetween, parseDate } from '../src/dates.js';
-import { cycleAt, env, firstRun, guard, prefs, prevDay, setPrefs, svc, tryDo } from './core.js';
+// NEXUS PWA: shell, routes and events. Pages are in views/. Engine = ../src (same code and tests as the CLI).
+import { parseDate } from '../src/dates.js';
+import { APP_VERSION, bkkTime, cycleAt, env, firstRun, keepStorage, prefs, prevDay, svc } from './core.js';
 import { drawTopo } from './topo.js';
-import { afterLedger, ledgerAction, viewLedger } from './views/ledger.js';
+import { accountActions, viewAccounts, viewCategories } from './views/accounts.js';
+import { afterBackup, backupActions, viewBackup } from './views/backup.js';
+import { afterBills, billForm, payBill, viewBills } from './views/bills.js';
+import { shouldBoot, showBootLog } from './views/boot.js';
 import { openEditTx, openQuickAdd } from './views/entry.js';
-import { amountDisplay, bindKeypad, evalExpr, keypadHtml } from './keypad.js';
-import { afterBudget, planAction, planTop, viewBudget, type Plan } from './views/plan.js';
-import { afterBills, viewBills } from './views/bills.js';
 import { afterGoals, goalAction, goalForm, viewGoals } from './views/goals.js';
 import { afterHome, homeAction, viewHome } from './views/home.js';
-import { catIcon, accIcon, ICON_CHOICES } from './icons.js';
-import { loadDemo } from './demo.js';
+import { afterLedger, ledgerAction, viewLedger } from './views/ledger.js';
+import { onboarding, onboardingActions, onboardingOpen } from './views/onboarding.js';
+import { afterBudget, openPlan, planAction, PLANS, planTop, viewBudget } from './views/plan.js';
+import { afterSettings, settingsActions, viewSettings } from './views/settings.js';
+import { afterSystem, systemActions, viewSystem } from './views/system.js';
+import { taxActions, viewTax } from './views/tax.js';
 import * as U from './ui.js';
 
-const { $, $$, esc, ic, baht } = U;
-const APP_VERSION = '3.1.0';
-
-// ------------------------------------------------------------------ boot
+const { $, $$, ic } = U;
 U.applyAccent(prefs);
 U.setHaptics(prefs.haptics);
 
 type Route = { page: string; sub?: string };
-const st = {
-  catTab: 'expense' as Category['kind'],
-  taxBasis: 'projected' as 'projected' | 'actual',
-  taxYear: Number(svc.today().slice(0, 4)),
-};
-
-// ------------------------------------------------------------------ helpers
-/** Section header (spec 3): Thai h2 + tracked EN label, optional counter chip and link. `code` keeps v2's
- *  "02 BUDGET" style ids; only the words are shown. `icon` is kept for call-site compatibility. */
-const secH = (code: string, title: string, _icon: string, link?: { href: string; label: string }, counter?: { text: string; sr: string }) => `
-  <div class="sec-h"><div class="tt"><h2>${esc(title)}</h2><span class="sec-en" aria-hidden="true">${esc(code.replace(/^\d+\s+/, ''))}</span></div>
-    ${counter ? `<span class="chip-y"><span aria-hidden="true">${esc(counter.text)}</span><span class="sr">${esc(counter.sr)}</span></span>` : ''}
-    ${link ? `<a class="link" href="${link.href}">${esc(link.label)}${ic('chevron')}</a>` : ''}</div>`;
-
-/** Empty state (spec 4.9, Decision 7): hatched box, EN heading (decorative), Thai title + description. */
-const emptyBox = (en: string, title: string, desc = '', action = '') =>
-  `<div class="empty"><span class="empty-en" aria-hidden="true">${en}</span><b>${title}</b>${desc ? `<span>${desc}</span>` : ''}${action}</div>`;
-
-/** Chip on warn / neg notices (spec 4.10); the Thai sentence beside it carries the meaning. */
-const noteChip = (kind: 'warn' | 'neg') => `<span class="schip ${kind}" aria-hidden="true">${kind === 'neg' ? 'ALERT' : 'WARN'}</span>`;
-
-/** Numeral with the unit after it (spec 4.3): <n>int<dec>.xx</dec></n><cur>฿</cur> */
-function numCur(satang: number, unit = '฿') {
-  const p = U.bahtParts(satang);
-  return `<span class="n">${p.neg ? '−' : ''}${p.int}${p.dec ? `<span class="dec">${p.dec}</span>` : ''}</span><span class="cur">${unit}</span>`;
-}
-const statusChip = (cls: 'pos' | 'warn' | 'neg' | 'info' | 'none', en: string, th: string) =>
-  `<span class="schip ${cls}"><span aria-hidden="true">${en}</span><span class="sr">${esc(th)}</span></span>`;
 
 // ------------------------------------------------------------------ shell
 const NAV = [
@@ -96,16 +66,19 @@ function render() {
   $$('[data-nav]').forEach(a => a.getAttribute('data-nav') === navKey ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   // mobile nav: tax lives under "more"
   $$('.nav [data-nav]').forEach(a => { if (a.getAttribute('data-nav') === 'more' && r.page === 'more') a.setAttribute('aria-current', 'page'); });
-  $('#demo')!.innerHTML = prefs.demo ? `<div class="demo-bar"><div class="in"><b>โหมดตัวอย่าง</b><span>ข้อมูลสมมติ ลองกดเล่นได้เลย</span><button data-act="end-demo">เริ่มใช้จริง</button></div></div>` : '';
-  const views: Record<string, () => [string, string]> = {
-    home: () => ['', viewHome()], ledger: () => ['', viewLedger()], plan: () => viewPlan(r.sub), more: () => viewMore(r.sub),
-  };
-  const [head, body] = (views[r.page] ?? views.home!)();
+  $('#demo')!.innerHTML = prefs.demo ? `<div class="demo-bar"><span><b>โหมดตัวอย่าง</b> ข้อมูลสมมติ</span><button class="bt" data-act="end-demo">เริ่มใช้จริง</button></div>` : '';
   $('#topbar')!.innerHTML = topbar();
-  U.keepFocus($('#view')!, () => { $('#view')!.innerHTML = head + body; afterRender(r); });
+  U.keepFocus($('#view')!, () => { $('#view')!.innerHTML = view(r); afterRender(r); });
+}
+const MORE: Record<string, () => string> = { accounts: viewAccounts, categories: viewCategories, tax: viewTax, backup: viewBackup, settings: viewSettings };
+function view(r: Route): string {
+  if (r.page === 'ledger') return viewLedger();
+  if (r.page === 'more') return (MORE[r.sub ?? ''] ?? viewSystem)();
+  if (r.page !== 'plan') return viewHome();
+  const at = PLANS.find(p => p === r.sub) ?? 'budget';
+  return planTop(at) + { budget: viewBudget, bills: viewBills, goals: viewGoals }[at]();
 }
 // Top bar: name, the cycle and Bangkok time.
-const bkkTime = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
 function topbar() {
   const c = cycleAt(0), a = parseDate(c.from), last = prevDay(c.to);
   const range = a.m === parseDate(last).m ? `${a.d}–${U.dShort(last)}` : `${U.dShort(c.from)}–${U.dShort(last)}`;
@@ -113,533 +86,24 @@ function topbar() {
 }
 setInterval(() => { const c = $('#clk'); if (c) c.textContent = bkkTime(); }, 20000);
 
-/**
- * Module header (spec 4.2, Decision 8): breadcrumb + hatch tail, Thai <h1> + EN subtitle,
- * yellow lead → ticked rule → optional counter chip. Sub-pages get a back link before the breadcrumb.
- */
-function moduleHeader(o: { crumb: string; th: string; en: string; counter?: string; back?: string }) {
-  return `<header class="mh">
-    <div class="mh-crumb">${o.back ? `<a class="icon-btn mh-back" href="${o.back}" aria-label="กลับ">${ic('back')}</a>` : ''}<span aria-hidden="true">// NEXUS / ${esc(o.crumb)}</span><i class="mh-hatch" aria-hidden="true"></i></div>
-    <div class="mh-title"><h1 tabindex="-1">${esc(o.th)}</h1><span class="mh-en" aria-hidden="true">${esc(o.en)}</span></div>
-    <div class="mh-rule" aria-hidden="true"><i class="lead"></i><i class="tk"></i>${o.counter ? `<span class="chip-y">${esc(o.counter)}</span>` : ''}</div>
-  </header>`;
-}
-
-// ------------------------------------------------------------------ PLAN
-function viewPlan(sub = 'budget'): [string, string] {
-  const tab = ['budget', 'bills', 'goals'].includes(sub) ? sub : 'budget';
-  let body = '';
-  if (tab === 'budget') {
-    body = viewBudget();
-  } else if (tab === 'bills') {
-    body = viewBills();
-  } else {
-    body = viewGoals();
-  }
-  return [planTop(tab as Plan), body];
-}
-
-// ------------------------------------------------------------------ MORE
-function viewMore(sub?: string): [string, string] {
-  if (sub === 'tax') return viewTax();
-  if (sub === 'accounts') return viewAccounts();
-  if (sub === 'categories') return viewCategories();
-  if (sub === 'settings') return viewSettings();
-  if (sub === 'backup') return viewBackup();
-  const item = (href: string, icon: string, n: string, s: string) => `<a class="row" href="${href}" style="text-decoration:none;color:inherit"><span class="ic">${ic(icon)}</span><span class="mid"><span class="n">${n}</span><span class="s">${s}</span></span><span class="chev">${ic('chevron')}</span></a>`;
-  const total = svc.getAccounts().reduce((a, x) => a + x.balance, 0);
-  const body = `<div class="sec" style="margin-top:16px"><div class="card rows menu">
-    ${item('#more-accounts', 'bank', 'บัญชีและยอดเงิน', `รวม ${baht(total)}`)}
-    ${item('#more-tax', 'tax', 'ภาษี', 'ประมาณการ ภ.ง.ด.90/91')}
-    ${item('#more-categories', 'tag', 'หมวดหมู่', 'เพิ่ม แก้ชื่อ เปลี่ยนไอคอน')}
-    ${item('#more-settings', 'settings', 'ตั้งค่า', 'รอบเงินเดือน ธีม กันเงินภาษี')}
-    ${item('#more-backup', 'backup', 'สำรอง / กู้คืนข้อมูล', prefs.lastBackup ? `ล่าสุด ${U.dMed(prefs.lastBackup)}` : 'ยังไม่เคยสำรอง')}
-  </div></div>
-  <div class="sec">${secH('ABOUT', 'เกี่ยวกับ NEXUS', 'phone')}<div class="card pad"><p class="mono" style="font-size:11px;color:var(--ink-3)">NEXUS · PERSONAL FINANCE OS · v${APP_VERSION}</p><p class="fine" style="margin-top:6px">ข้อมูลทั้งหมดเก็บในเบราว์เซอร์ของเครื่องนี้เท่านั้น ไม่มีเซิร์ฟเวอร์ ไม่มีบัญชีผู้ใช้ ไฟล์สำรองใช้ร่วมกับ NEXUS CLI ได้</p><div class="tri" aria-hidden="true" style="margin-top:12px"></div></div></div>`;
-  return [moduleHeader({ crumb: 'MORE', th: 'อื่น ๆ', en: 'SYSTEM' }), body];
-}
-
-function viewAccounts(): [string, string] {
-  const accs = svc.getAccounts();
-  const spend = accs.filter(a => a.spendable).reduce((s, a) => s + a.balance, 0);
-  const save = accs.filter(a => !a.spendable).reduce((s, a) => s + a.balance, 0);
-  const body = `
-    <div class="tiles" style="margin-top:16px">
-      <div class="tile"><div class="l">ใช้จ่ายได้</div><div class="v">${baht(spend)}</div></div>
-      <div class="tile"><div class="l">เงินออม</div><div class="v">${baht(save)}</div></div>
-      <div class="tile"><div class="l">รวม</div><div class="v">${baht(spend + save)}</div></div>
-    </div>
-    <div class="sec"><div class="card rows">${accs.map(a => `<button class="row" data-acc="${a.id}"><span class="ic">${ic(accIcon(a.kind))}</span><span class="mid"><span class="n">${esc(a.name)}</span><span class="s">${{ bank: 'บัญชีธนาคาร', wallet: 'e-Wallet', cash: 'เงินสด' }[a.kind]}${a.spendable ? '' : ' · เงินออม (ไม่นับใน "ใช้ได้")'}</span></span><span class="amt ${a.balance < 0 ? 'neg' : ''}">${a.balance < 0 ? '−' + baht(-a.balance) : baht(a.balance)}</span></button>`).join('')}</div>
-    <button class="btn block" data-act="new-acc" style="margin-top:10px">${ic('plus')}เพิ่มบัญชี</button>
-    <p class="fine" style="margin-top:10px">ยอดไม่ตรงกับแอปธนาคาร? แตะบัญชีแล้วใส่ "ยอดจริงตอนนี้" — แนะนำให้เทียบยอดสัปดาห์ละครั้ง</p></div>`;
-  return [moduleHeader({ crumb: 'MORE / ACCOUNTS', th: 'บัญชีและยอดเงิน', en: 'ACCOUNTS', back: '#more' }), body];
-}
-
-function viewCategories(): [string, string] {
-  const k = st.catTab;
-  const cats = svc.getCategories(true).filter(c => c.kind === k);
-  const body = `<div class="segctl" style="margin-top:16px">${(['expense', 'income'] as const).map(x => `<button data-cattab="${x}" aria-pressed="${k === x}">${x === 'expense' ? 'รายจ่าย' : 'รายรับ'}</button>`).join('')}</div>
-    <div class="sec"><div class="card rows">${cats.map(c => `<button class="row" data-cat="${c.id}" ${c.archived ? 'style="opacity:.5"' : ''}><span class="ic">${ic(catIcon(c))}</span><span class="mid"><span class="n">${esc(c.name)}</span><span class="s">${[c.monthlyPlan ? 'งบ ' + baht(c.monthlyPlan) : '', c.taxSection ? 'นับภาษี ' + c.taxSection : '', c.archived ? 'ซ่อนอยู่' : ''].filter(Boolean).join(' · ') || '&nbsp;'}</span></span><span class="chev" style="width:18px;color:var(--ink-3)">${ic('chevron')}</span></button>`).join('')}</div>
-    <button class="btn block" data-act="new-cat" style="margin-top:10px">${ic('plus')}เพิ่มหมวด${k === 'expense' ? 'รายจ่าย' : 'รายรับ'}</button>
-    ${k === 'income' ? '<p class="fine" style="margin-top:10px">ตั้ง "ประเภทเงินได้" ให้หมวดที่ต้องเสียภาษี เช่น เงินเดือน = 40(1), ฟรีแลนซ์/ค่าจ้างรายงาน = 40(2), ขายของ = 40(8) เพื่อให้หน้าภาษีคำนวณได้</p>' : '<p class="fine" style="margin-top:10px">หมวดที่ใช้แล้วลบไม่ได้ (ประวัติจะหาย) แต่ซ่อนได้</p>'}</div>`;
-  return [moduleHeader({ crumb: 'MORE / CATEGORIES', th: 'หมวดหมู่', en: 'CATEGORIES', back: '#more' }), body];
-}
-
-function viewSettings(): [string, string] {
-  const s = svc.getSettings();
-  const body = `<div class="sec" style="margin-top:16px">
-    <div class="field"><span>รายได้</span><div class="segctl">${([['regular', 'มีรายได้ประจำ'], ['none', 'ไม่มีรายได้ประจำ']] as const).map(([k, l]) => `<button data-income="${k}" aria-pressed="${(s.incomeMode ?? 'regular') === k}">${l}</button>`).join('')}</div>
-      <div class="hint">ไม่มีรายได้ประจำ = หน้าหลักบอกว่าเงินที่มีพอใช้อีกกี่วัน (คิดจากค่าใช้จ่ายจริง 30 วันล่าสุด) · มีงานแล้วค่อยสลับกลับ</div></div>
-    <label class="field"><span>รอบเงินเดือนเริ่มวันที่</span>
-      <select id="set-cycle">${Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${s.cycleStartDay === i + 1 ? 'selected' : ''}>วันที่ ${i + 1}</option>`).join('')}</select>
-      <div class="hint">งบ บิล และ "ใช้ได้" นับตามรอบนี้ เช่น เงินเดือนออกวันที่ 25 ให้เลือก 25</div></label>
-    <label class="field"><span>กันเงินไว้จ่ายภาษีต่อเดือน (บาท)</span>
-      <input id="set-taxres" inputmode="decimal" value="${s.monthlyTaxReserve ? s.monthlyTaxReserve / 100 : ''}" placeholder="0">
-      <div class="hint">ถ้ามีรายได้ที่ไม่ได้ถูกหัก ณ ที่จ่ายพอ ดูยอดแนะนำได้ในหน้าภาษี</div></label>
-    <label class="field"><span>ชื่อที่ใช้ทักทาย (ไม่บังคับ)</span><input id="set-name" value="${esc(prefs.name ?? '')}" maxlength="24" autocomplete="nickname" placeholder="ชื่อเล่น">
-      <div class="hint">ใช้ใน Boot Log ตอนเปิดแอปครั้งแรกของวัน · เก็บในเครื่องนี้เท่านั้น</div></label>
-    <label class="check"><input type="checkbox" id="set-boot" ${prefs.bootLog !== false ? 'checked' : ''}>แสดง Boot Log ตอนเปิดแอปครั้งแรกของวัน</label>
-    <p class="fine" style="margin:-4px 0 6px">ไม่แสดงในโหมดตัวอย่าง หรือเมื่อเครื่องตั้งค่าให้ลดการเคลื่อนไหว</p>
-    <label class="check"><input type="checkbox" id="set-hap" ${prefs.haptics ? 'checked' : ''}>สั่นเบา ๆ เมื่อบันทึก (Android)</label>
-    ${env.installEvt ? `<button class="btn block dark" data-act="install" style="margin-top:12px">${ic('phone')}ติดตั้งเป็นแอป</button>` : ''}
-  </div>`;
-  return [moduleHeader({ crumb: 'MORE / SETTINGS', th: 'ตั้งค่า', en: 'SETTINGS', back: '#more' }), body];
-}
-
-function viewBackup(): [string, string] {
-  const n = svc.snapshot().transactions.length;
-  const body = `<div class="sec" style="margin-top:16px">
-    <div class="notice">${ic('alert')}<span>ข้อมูลอยู่ในเบราว์เซอร์ของเครื่องนี้เท่านั้น ถ้าล้างข้อมูลเบราว์เซอร์หรือทำเครื่องหาย ข้อมูลจะหาย — ดาวน์โหลดไฟล์สำรองเก็บไว้ใน Google Drive เป็นประจำ</span></div>
-  </div>
-  <div class="sec">${secH('BACKUP', 'สำรองข้อมูล', 'backup')}
-    <div class="card pad">
-      <p style="margin:0 0 12px">สำรองล่าสุด: <b>${prefs.lastBackup ? U.dMed(prefs.lastBackup) : 'ยังไม่เคย'}</b> · <span class="muted">${n} รายการ</span></p>
-      <div class="btn-row"><button class="btn primary" data-act="export-json">${ic('backup')}ดาวน์โหลดไฟล์สำรอง (.json)</button>
-      <button class="btn" data-act="export-csv">ส่งออก CSV (Excel)</button></div>
-    </div>
-  </div>
-  <div class="sec">${secH('RESTORE', 'กู้คืนข้อมูล', 'backup')}
-    <div class="card pad">
-      <p class="fine" style="margin:0 0 12px">กู้คืนจากไฟล์ .json ที่สำรองไว้ (ใช้ไฟล์ nexus.json จาก NEXUS CLI ได้ด้วย) — ข้อมูลในเครื่องนี้จะถูกแทนที่ทั้งหมด</p>
-      <label class="btn" style="cursor:pointer">เลือกไฟล์สำรอง<input type="file" id="restore" accept=".json,application/json" class="sr"></label>
-    </div>
-  </div>
-  <div class="sec">${secH('DANGER ZONE', 'ล้างข้อมูล', 'alert')}
-    <div class="card pad">
-      <p class="fine" style="margin:0 0 12px">ลบข้อมูลทั้งหมดในเครื่องนี้แล้วเริ่มใหม่</p>
-      <button class="btn danger" data-act="reset">ล้างข้อมูลทั้งหมด</button>
-    </div></div>`;
-  return [moduleHeader({ crumb: 'MORE / BACKUP', th: 'สำรอง / กู้คืนข้อมูล', en: 'BACKUP', back: '#more' }), body];
-}
-
-// ------------------------------------------------------------------ TAX
-function viewTax(): [string, string] {
-  const year = st.taxYear;
-  const { actual, projected } = svc.getTax(year);
-  const e = st.taxBasis === 'projected' ? projected : actual;
-  const s = svc.getSettings();
-  const cats = svc.getCategories().filter(c => c.kind === 'income');
-  const taxed = cats.filter(c => c.taxSection);
-  const curY = Number(svc.today().slice(0, 4));
-  const monthsLeft = year === curY ? 12 - Number(svc.today().slice(5, 7)) + 1 : 0;
-  const suggestReserve = e.remaining > 0 && monthsLeft > 0 ? Math.ceil(e.remaining / monthsLeft / 100) * 100 : 0;
-  const hitIdx = e.bands.length - 1;
-  const body = `
-    <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
-      <div class="segctl" style="flex:1;min-width:200px">${[curY - 1, curY].map(y => `<button data-taxyear="${y}" aria-pressed="${y === year}">ปีภาษี ${U.be(y)}</button>`).join('')}</div>
-      <div class="segctl" style="flex:1;min-width:220px">${([['projected', 'ประมาณทั้งปี'], ['actual', 'ถึงวันนี้']] as const).map(([k, l]) => `<button data-taxbasis="${k}" aria-pressed="${st.taxBasis === k}">${l}</button>`).join('')}</div>
-    </div>
-    ${taxed.length === 0 ? `<div class="notice warn">${noteChip('warn')}<span>ยังไม่มีหมวดรายรับที่ตั้งประเภทเงินได้ — ตั้งที่ หมวดหมู่ › รายรับ</span><a class="act" href="#more-categories">ไปตั้ง</a></div>` : ''}
-    <section class="hero" aria-labelledby="tax-l">
-      <div class="hero-top"><span class="hl" id="tax-l"><span aria-hidden="true">P.N.D. 90/91 · ${U.be(year)} · </span><span class="th">${e.remaining >= 0 ? 'ภาษีที่อาจต้องจ่ายเพิ่มตอนยื่น' : 'อาจได้เงินคืนประมาณ'}</span></span>${st.taxBasis === 'projected' ? statusChip('info', 'PROJECTION', 'ประมาณทั้งปี') : statusChip('info', 'YEAR TO DATE', 'ถึงวันนี้')}</div>
-      <div class="hero-amt ${e.remaining < 0 ? 'pos' : ''}">${numCur(Math.abs(e.remaining))}</div>
-      <div class="hero-sub">ภาษีทั้งปี <b>${baht(e.tax)}</b> · ถูกหัก ณ ที่จ่ายแล้ว <b>${baht(e.withheld)}</b>${e.method !== 'progressive' ? ' · ใช้วิธีภาษีขั้นต่ำ 0.5%' : ''}</div>
-      ${suggestReserve && st.taxBasis === 'projected' ? `<div class="notice">${ic('savings')}<span>กันไว้เดือนละ <b>${baht(suggestReserve)}</b> อีก ${monthsLeft} เดือนจะพอ${s.monthlyTaxReserve ? ` (ตอนนี้กันไว้ ${baht(s.monthlyTaxReserve)})` : ''}</span><button class="act" data-setreserve="${suggestReserve}">ใช้ยอดนี้</button></div>` : ''}
-    </section>
-    <div class="two">
-      <div class="sec">${secH('CALC', 'ที่มาของตัวเลข', 'tax')}<div class="card">
-        <div class="kv"><span class="k">เงินได้พึงประเมิน</span><span class="v">${baht(e.totalGross)}</span></div>
-        <div class="kv"><span class="k">หักค่าใช้จ่าย</span><span class="v">−${baht(e.salaryExpense + e.bizExpense)}</span></div>
-        <div class="kv"><span class="k">ลดหย่อนรวม</span><span class="v">−${baht(e.allowances)}</span></div>
-        <div class="kv total"><span class="k">เงินได้สุทธิ</span><span class="v">${baht(e.netIncome)}</span></div>
-        <div class="kv total"><span class="k">ภาษี</span><span class="v">${baht(e.tax)}</span></div>
-      </div>
-      <div class="sec">${secH('ALLOWANCES', 'ค่าลดหย่อน', 'check')}<div class="card rows">
-        <div class="kv"><span class="k">ส่วนตัว (ทุกคนได้)</span><span class="v">${baht(6000000)}</span></div>
-        ${s.taxAllowances.map((a, i) => `<button class="kv" style="width:100%" data-allow="${i}"><span class="k">${esc(a.label)}</span><span class="v">${baht(a.amount)}</span></button>`).join('')}
-      </div><button class="btn block" data-act="new-allow" style="margin-top:8px">${ic('plus')}เพิ่มค่าลดหย่อน</button>
-      <p class="fine" style="margin-top:6px">เช่น ประกันสังคม (สูงสุด 9,000), ประกันชีวิต, กองทุน — ตรวจเพดานแต่ละรายการกับกรมสรรพากร</p></div>
-      </div></div>
-      <div><div class="sec">${secH('BRACKET', 'อัตราขั้นบันได', 'arrowDR')}<div class="card"><table class="bands"><thead><tr><th>เงินได้สุทธิ</th><th>อัตรา</th><th>ภาษี</th></tr></thead><tbody>
-        ${rulesBrackets().map((b, i) => `<tr class="${i === hitIdx && e.netIncome > 0 ? 'hit' : ''}"><td>${b.label}</td><td>${b.rate ? b.rate * 100 + '%' : 'ยกเว้น'}</td><td>${e.bands[i] ? baht(e.bands[i]!.tax) : '—'}</td></tr>`).join('')}
-      </tbody></table></div></div>
-      <div class="sec">${secH('INCOME', 'รายได้ที่นับภาษี', 'salary')}<div class="card rows">
-        ${taxed.map(c => `<div class="kv"><span class="k">${esc(c.name)} · ${c.taxSection}</span><span class="v">${baht(svc.getTransactions({ from: `${year}-01-01`, to: `${year + 1}-01-01`, categoryId: c.id, type: 'income' }).reduce((a, t) => a + t.amount, 0))}</span></div>`).join('') || emptyBox('NO TAXABLE INCOME', 'ยังไม่มีรายได้ที่นับภาษี', 'ตั้ง "ประเภทเงินได้" ให้หมวดรายรับที่ หมวดหมู่ › รายรับ')}
-      </div>
-      <label class="field" style="margin-top:12px"><span>อัตราหักค่าใช้จ่าย 40(8) (%)</span><input id="rate408" inputmode="decimal" value="${Math.round(s.section408DeductionRate * 100)}"><div class="hint">ขึ้นกับประเภทธุรกิจ (เหมา 60% ใช้ได้กับหลายประเภท) — ตรวจก่อนยื่น</div></label></div></div>
-    </div>
-    <div class="sec card pad"><p class="fine"><b>ประมาณการเพื่อวางแผนเท่านั้น</b> ไม่ใช่การยื่นภาษี ยืนยันตัวเลขจริงที่ efiling.rd.go.th · ภ.ง.ด.90/91 ของปีภาษี ${U.be(year)} ยื่นภายใน 31 มี.ค. ${U.be(year + 1)} (ยื่นออนไลน์มักได้ขยายถึงต้นเมษายน — ตรวจประกาศกรมสรรพากรของปีนั้น) · อัตราภาษีตรวจล่าสุด ${U.dMed(e.rules.verifiedAt)}</p>
-    <p class="fine" style="margin-top:6px">ประมาณทั้งปี = ยอดจริง + ค่าเฉลี่ยต่อเดือนตั้งแต่เดือนแรกที่บันทึก × เดือนที่เหลือ</p></div>`;
-  return [moduleHeader({ crumb: 'MORE / TAX', th: 'ภาษี', en: 'TAX CENTER', back: '#more' }), body];
-}
-function rulesBrackets() {
-  const B = [0, 150000, 300000, 500000, 750000, 1000000, 2000000, 5000000];
-  const R = [0, .05, .1, .15, .2, .25, .3, .35];
-  return B.map((b, i) => ({ label: i < B.length - 1 ? `${(b ? b + 1 : 0).toLocaleString()} – ${B[i + 1]!.toLocaleString()}` : `${(b + 1).toLocaleString()} ขึ้นไป`, rate: R[i]! }));
-}
-
-// ------------------------------------------------------------------ AMOUNT PROMPT (keypad sheet)
-function amountSheet(o: { title: string; initial?: number; sub?: string; extra?: string; saveLabel?: string; allowZero?: boolean; onSave: (v: number, el: HTMLElement) => void }) {
-  let expr = o.initial ? String(o.initial / 100) : '';
-  const el = U.openSheet({ title: o.title, body: `${o.sub ? `<p class="fine">${o.sub}</p>` : ''}<div class="qa-amt" id="qa-amt"></div><div class="qa-expr" id="qa-expr"></div>${o.extra ?? ''}`, keypad: keypadHtml(o.saveLabel ?? 'บันทึก') });
-  const draw = () => {
-    const d = amountDisplay(expr);
-    $('#qa-amt', el)!.innerHTML = d.html; $('#qa-expr', el)!.textContent = d.expr;
-    ($('[data-k="ok"]', el) as HTMLButtonElement).disabled = !(d.value !== null && (o.allowZero ? d.value >= 0 : d.value > 0)) && !(o.allowZero && expr === '');
-  };
-  bindKeypad(el, () => expr, s => { expr = s; draw(); }, () => { const v = evalExpr(expr) ?? 0; o.onSave(v, el); });
-  draw();
-  (el as any)._keypad = { get: () => expr, set: (s: string) => { expr = s; draw(); }, ok: () => { const v = evalExpr(expr) ?? 0; o.onSave(v, el); } };
-}
-
-function openPlan(catId: string) {
-  const c = svc.getCategories(true).find(x => x.id === catId)!;
-  const avg = svc.getAverageSpent(catId);
-  amountSheet({
-    title: `งบ "${c.name}" ต่อรอบ`, initial: c.monthlyPlan, allowZero: true,
-    sub: avg ? `เฉลี่ย 3 รอบที่ผ่านมา ${baht(Math.round(avg / 100) * 100)} · ใส่ 0 เพื่อยกเลิกงบ` : 'ใส่ 0 เพื่อยกเลิกงบ',
-    onSave: v => { if (tryDo(() => svc.setPlans({ [catId]: v }))) { U.closeSheet(); render(); U.toast(v ? `ตั้งงบ ${c.name} ${baht(v)}` : `ยกเลิกงบ ${c.name}`); } },
-  });
-}
-
-function payBill(id: string) {
-  const b = svc.getBills().find(x => x.id === id)!;
-  const t = guard(() => svc.payBill(id));
-  if (!t) return;
-  U.buzz(15); render();
-  U.toast(`จ่าย ${b.name} ${baht(b.amount)}`, { undo: () => { if (tryDo(() => svc.voidTransaction(t.id, 'undo'))) render(); } });
-}
-
-// ------------------------------------------------------------------ FORMS
-const num = (v: string) => { const s = v.trim(); return s ? parseBaht(s) : 0; };
-const opt = (v: string, l: string, sel: boolean) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(l)}</option>`;
-
-function formSheet(title: string, fields: string, onSave: (f: HTMLFormElement) => void, extraFoot = '') {
-  const el = U.openSheet({ title, body: `<form id="f" novalidate>${fields}<button type="submit" class="sr">บันทึก</button></form>`, foot: `${extraFoot}<button class="btn primary" data-save style="flex:1">บันทึก</button>` });
-  const f = $('#f', el) as HTMLFormElement;
-  const go = (e?: Event) => { e?.preventDefault(); if (tryDo(() => onSave(f))) { U.closeSheet(); render(); } };
-  f.addEventListener('submit', go);
-  el.querySelector('[data-save]')!.addEventListener('click', () => go());
-  return el;
-}
-const val = (f: HTMLFormElement, n: string) => ((f.elements.namedItem(n) as HTMLInputElement | null)?.value ?? '');
-const checked = (f: HTMLFormElement, n: string) => !!(f.elements.namedItem(n) as HTMLInputElement | null)?.checked;
-
-function billForm(b?: Bill) {
-  const cats = svc.getCategories().filter(c => c.kind === 'expense');
-  const accs = svc.getAccounts();
-  const el = formSheet(b ? 'แก้ไขบิล' : 'เพิ่มบิลประจำ', `
-    <label class="field"><span>ชื่อ</span><input name="name" value="${esc(b?.name ?? '')}" placeholder="เช่น ค่าห้อง, Netflix" required maxlength="40"></label>
-    <div class="field-row"><label class="field"><span>จำนวน (บาท)</span><input name="amount" inputmode="decimal" value="${b ? b.amount / 100 : ''}" required></label>
-      <label class="field"><span>รอบ</span><select name="cadence">${opt('monthly', 'ทุกเดือน', b?.cadence !== 'yearly')}${opt('yearly', 'ทุกปี', b?.cadence === 'yearly')}</select></label></div>
-    <div class="field-row"><label class="field"><span>วันที่ครบกำหนด</span><select name="day">${Array.from({ length: 31 }, (_, i) => opt(String(i + 1), String(i + 1), (b?.dueDay ?? 1) === i + 1)).join('')}</select></label>
-      <label class="field"><span>เดือน (รายปี)</span><select name="month">${U.MON.map((mn, i) => opt(String(i + 1), mn, (b?.dueMonth ?? 1) === i + 1)).join('')}</select></label></div>
-    <label class="field"><span>หมวด</span><select name="cat">${cats.map(c => opt(c.id, c.name, (b?.categoryId ?? 'cat_home') === c.id)).join('')}</select></label>
-    <label class="field"><span>จ่ายจากบัญชี</span><select name="acc">${accs.map(a => opt(a.id, a.name, (b?.accountId ?? prefs.lastAccount) === a.id)).join('')}</select></label>
-    <label class="check"><input type="checkbox" name="sub" ${b?.isSubscription ? 'checked' : ''}>เป็น Subscription</label>
-    ${b ? `<label class="check"><input type="checkbox" name="active" ${b.active ? 'checked' : ''}>ใช้งานอยู่ (ปิดเมื่อยกเลิกบริการแล้ว)</label>` : ''}`,
-    f => {
-      const data = { name: val(f, 'name').trim(), amount: num(val(f, 'amount')), cadence: val(f, 'cadence') as Bill['cadence'], dueDay: Number(val(f, 'day')), dueMonth: val(f, 'cadence') === 'yearly' ? Number(val(f, 'month')) : undefined, categoryId: val(f, 'cat'), accountId: val(f, 'acc'), isSubscription: checked(f, 'sub') };
-      if (!data.name) throw new Error('ใส่ชื่อบิล');
-      if (!data.amount) throw new Error('ใส่จำนวนเงิน');
-      if (b) svc.updateBill(b.id, { ...data, active: checked(f, 'active') }); else svc.addBill(data);
-      U.toast(b ? 'บันทึกแล้ว' : `เพิ่มบิล ${data.name}`);
-    });
-  const sync = () => { const y = val(el.querySelector('form')!, 'cadence') === 'yearly'; (el.querySelector('[name=month]') as HTMLSelectElement).disabled = !y; };
-  el.querySelector('[name=cadence]')!.addEventListener('change', sync); sync();
-}
-
-function accountForm(a?: Account & { balance: number }) {
-  formSheet(a ? a.name : 'เพิ่มบัญชี', `
-    <label class="field"><span>ชื่อบัญชี</span><input name="name" value="${esc(a?.name ?? '')}" placeholder="เช่น SCB, ShopeePay" maxlength="30"></label>
-    <label class="field"><span>ประเภท</span><select name="kind">${opt('bank', 'บัญชีธนาคาร', a?.kind === 'bank' || !a)}${opt('wallet', 'e-Wallet', a?.kind === 'wallet')}${opt('cash', 'เงินสด', a?.kind === 'cash')}</select></label>
-    <label class="field"><span>${a ? 'ยอดจริงตอนนี้ (บาท)' : 'ยอดเงินตอนนี้ (บาท)'}</span><input name="bal" inputmode="decimal" value="${a ? a.balance / 100 : ''}" placeholder="0"><div class="hint">${a ? 'ใส่ยอดตามแอปธนาคาร ระบบจะปรับยอดเริ่มต้นให้ตรง โดยไม่แตะรายการเดิม' : ''}</div></label>
-    <label class="check"><input type="checkbox" name="spend" ${a ? (a.spendable ? 'checked' : '') : 'checked'}>เงินใช้จ่าย (นับใน "ใช้ได้")</label>
-    ${a ? `<label class="check"><input type="checkbox" name="arch">ซ่อนบัญชีนี้</label>` : ''}`,
-    f => {
-      const name = val(f, 'name').trim(); if (!name) throw new Error('ใส่ชื่อบัญชี');
-      const bal = num(val(f, 'bal'));
-      if (a) svc.updateAccount(a.id, { name, kind: val(f, 'kind') as Account['kind'], spendable: checked(f, 'spend'), archived: checked(f, 'arch'), openingBalance: a.openingBalance + (bal - a.balance) });
-      else svc.addAccount({ name, kind: val(f, 'kind') as Account['kind'], spendable: checked(f, 'spend'), openingBalance: bal });
-    });
-}
-
-function categoryForm(c?: Category, kind: Category['kind'] = st.catTab) {
-  let icon = c ? catIcon(c) : kind === 'income' ? 'income' : 'other';
-  const k = c?.kind ?? kind;
-  const el = formSheet(c ? 'แก้ไขหมวด' : `หมวด${k === 'expense' ? 'รายจ่าย' : 'รายรับ'}ใหม่`, `
-    <label class="field"><span>ชื่อหมวด</span><input name="name" value="${esc(c?.name ?? '')}" maxlength="24"></label>
-    <div class="field"><span>ไอคอน</span><div class="cat-grid" id="icons">${ICON_CHOICES.map(i => `<button type="button" class="cat" data-ic="${i}" aria-pressed="${i === icon}" aria-label="${i}">${ic(i)}</button>`).join('')}</div></div>
-    ${k === 'income' ? `<label class="field"><span>ประเภทเงินได้ (สำหรับภาษี)</span><select name="tax">${opt('', 'ไม่นับภาษี', !c?.taxSection)}${opt('40(1)', '40(1) เงินเดือน', c?.taxSection === '40(1)')}${opt('40(2)', '40(2) ค่าจ้าง/ฟรีแลนซ์', c?.taxSection === '40(2)')}${opt('40(8)', '40(8) ธุรกิจ/ขายของ', c?.taxSection === '40(8)')}</select></label>` : ''}
-    ${c ? `<label class="check"><input type="checkbox" name="arch" ${c.archived ? 'checked' : ''}>ซ่อนหมวดนี้</label>` : ''}`,
-    f => {
-      const name = val(f, 'name').trim(); if (!name) throw new Error('ใส่ชื่อหมวด');
-      const tax = (val(f, 'tax') || undefined) as Category['taxSection'];
-      if (c) svc.updateCategory(c.id, { name, icon, taxSection: tax, archived: checked(f, 'arch') });
-      else svc.addCategory({ name, kind: k, icon, taxSection: tax });
-    });
-  el.querySelectorAll<HTMLButtonElement>('[data-ic]').forEach(b => b.addEventListener('click', () => { icon = b.dataset.ic!; el.querySelectorAll('[data-ic]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); }));
-}
-
-function allowanceForm(i?: number) {
-  const s = svc.getSettings();
-  const a = i !== undefined ? s.taxAllowances[i] : undefined;
-  formSheet(a ? 'แก้ไขค่าลดหย่อน' : 'เพิ่มค่าลดหย่อน', `
-    <label class="field"><span>รายการ</span><input name="label" value="${esc(a?.label ?? '')}" list="allow-list" placeholder="เช่น ประกันสังคม"><datalist id="allow-list"><option>ประกันสังคม</option><option>เบี้ยประกันชีวิต</option><option>เบี้ยประกันสุขภาพ</option><option>กองทุน RMF</option><option>กองทุน ThaiESG</option><option>ค่าลดหย่อนบิดามารดา</option></datalist></label>
-    <label class="field"><span>จำนวน (บาท ต่อปี)</span><input name="amount" inputmode="decimal" value="${a ? a.amount / 100 : ''}"></label>`,
-    f => {
-      const label = val(f, 'label').trim(); const amount = num(val(f, 'amount'));
-      if (!label || !amount) throw new Error('ใส่ชื่อและจำนวน');
-      const list = [...s.taxAllowances];
-      if (i !== undefined) list[i] = { label, amount }; else list.push({ label, amount });
-      svc.updateSettings({ taxAllowances: list });
-    }, i !== undefined ? `<button class="btn danger" data-del>ลบ</button>` : '');
-  U.sheetEl()?.querySelector('[data-del]')?.addEventListener('click', () => { const list = s.taxAllowances.filter((_, j) => j !== i); svc.updateSettings({ taxAllowances: list }); U.closeSheet(); render(); });
-}
-
-// ------------------------------------------------------------------ backup
-function exportJson() {
-  const d = svc.snapshot();
-  U.download(`nexus-backup-${svc.today()}.json`, JSON.stringify(d, null, 1), 'application/json');
-  setPrefs({ lastBackup: svc.today() });
-  U.toast('ดาวน์โหลดไฟล์สำรองแล้ว — เก็บไว้ใน Google Drive');
-  render();
-}
-async function restore(file: File) {
-  let data: any;
-  try { data = JSON.parse(await file.text()); } catch { U.toast('ไฟล์นี้ไม่ใช่ไฟล์สำรอง NEXUS', { error: true }); return; }
-  const n = Array.isArray(data?.transactions) ? data.transactions.length : 0;
-  U.confirmSheet({
-    title: 'กู้คืนข้อมูล?', danger: true, ok: 'แทนที่ข้อมูล',
-    body: `ข้อมูลทั้งหมดในเครื่องนี้ (${svc.snapshot().transactions.length} รายการ) จะถูกแทนที่ด้วยไฟล์ <b>${esc(file.name)}</b> (${n} รายการ) ย้อนกลับไม่ได้ — ถ้าไม่แน่ใจ ให้ดาวน์โหลดไฟล์สำรองของตอนนี้ก่อน`,
-    onOk: () => { if (tryDo(() => svc.replaceAll(data))) { setPrefs({ demo: false, onboarded: true }); render(); U.toast('กู้คืนเรียบร้อย'); } },
-  });
-}
-
-// ------------------------------------------------------------------ onboarding
-function onboarding(step = 0, draft: { bal: Record<string, string>; cycle: number; none?: boolean } = { bal: {}, cycle: 1 }) {
-  let el = $('#onb') as HTMLElement | null;
-  if (!el) { el = document.createElement('div'); el.id = 'onb'; el.className = 'onb'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'เริ่มต้นใช้งาน NEXUS'); document.body.append(el); }
-  const accs = svc.getAccounts();
-  const stepTag = (n: number) => `<div class="steps" aria-hidden="true"><b>${String(n).padStart(2, '0')}</b> / 03</div>`;
-  if (step === 0) {
-    el.innerHTML = `<div class="tri" aria-hidden="true"></div><div class="onb-top"><div class="micro">// PERSONAL FINANCE OS</div></div>
-      <div class="onb-b"><div class="onb-hero">NEX<span>US</span></div>
-        <p style="font-size:18px;margin-top:18px;font-weight:500">รู้ทุกวันว่า "ใช้ได้อีกเท่าไหร่" โดยไม่ต้องเดา</p>
-        <div class="card rows" style="margin-top:20px">
-          <div class="row">${'<span class="ic">' + ic('phone') + '</span>'}<span class="mid"><span class="n">ข้อมูลอยู่ในเครื่องนี้เท่านั้น</span><span class="s">ไม่มีเซิร์ฟเวอร์ ไม่ต้องสมัคร</span></span></div>
-          <div class="row"><span class="ic">${ic('plus')}</span><span class="mid"><span class="n">จดได้ในไม่กี่วินาที</span><span class="s">ตัวเลข → หมวด → บันทึก</span></span></div>
-          <div class="row"><span class="ic">${ic('check')}</span><span class="mid"><span class="n">ฟรี ใช้ได้ออฟไลน์</span><span class="s">ติดตั้งลงหน้าจอหลักได้</span></span></div>
-        </div></div>
-      <div class="onb-f"><button class="btn primary block" data-o="start">เริ่มตั้งค่า (1 นาที)</button><button class="btn block" data-o="demo">ลองดูด้วยข้อมูลตัวอย่างก่อน</button>
-        <label class="btn block" style="cursor:pointer">กู้คืนจากไฟล์สำรอง<input type="file" id="onb-restore" accept=".json" class="sr"></label></div>`;
-  } else if (step === 1) {
-    el.innerHTML = `<div class="tri" aria-hidden="true"></div><div class="onb-top">${stepTag(1)}</div>
-      <div class="onb-b"><h2 style="font-size:24px">ตอนนี้มีเงินอยู่เท่าไหร่?</h2><p class="muted" style="margin:6px 0 18px">เปิดแอปธนาคาร/วอลเล็ตแล้วใส่ยอดตามจริง ไม่มีใส่ 0 ได้ — เปลี่ยนชื่อหรือเพิ่มบัญชีได้ทีหลัง</p>
-      ${accs.map(a => `<label class="field"><span>${ic(accIcon(a.kind)).replace('<svg', '<svg style="width:16px;height:16px;vertical-align:-3px;margin-right:6px"')}${esc(a.name)}${a.spendable ? '' : ' (เงินออม)'}</span><input data-bal="${a.id}" inputmode="decimal" placeholder="0" value="${esc(draft.bal[a.id] ?? '')}"></label>`).join('')}</div>
-      <div class="onb-f"><button class="btn primary block" data-o="next1">ต่อไป</button><button class="btn block" data-o="back0">ย้อนกลับ</button></div>`;
-  } else if (step === 2) {
-    el.innerHTML = `<div class="tri" aria-hidden="true"></div><div class="onb-top">${stepTag(2)}</div>
-      <div class="onb-b"><h2 style="font-size:24px">มีรายได้ประจำไหม?</h2><p class="muted" style="margin:6px 0 18px">ใช้กำหนดว่าหน้าหลักจะบอกอะไร — เปลี่ยนได้ทีหลังในตั้งค่า</p>
-      <div class="card rows">
-        <button class="row" data-onb-mode="regular" aria-pressed="${!draft.none}" style="${!draft.none ? 'box-shadow:inset 4px 0 0 var(--signal)' : ''}"><span class="ic">${ic('salary')}</span><span class="mid"><span class="n">มีรายได้ประจำ</span><span class="s">บอก "ใช้ได้อีกเท่าไหร่ในรอบนี้" นับตามวันเงินเข้า</span></span>${!draft.none ? ic('check') : ''}</button>
-        <button class="row" data-onb-mode="none" aria-pressed="${!!draft.none}" style="${draft.none ? 'box-shadow:inset 4px 0 0 var(--signal)' : ''}"><span class="ic">${ic('savings')}</span><span class="mid"><span class="n">ยังไม่มีรายได้ประจำ</span><span class="s">บอก "เงินที่มีพอใช้อีกกี่วัน" จากค่าใช้จ่ายจริง</span></span>${draft.none ? ic('check') : ''}</button>
-      </div>
-      ${draft.none ? '' : `<div class="qa-lab" style="margin-top:18px"><span>เงินเข้าวันที่</span></div>
-      <div class="chips" style="flex-wrap:wrap">${[1, 15, 25, 28].map(d => `<button class="chip" data-cyc-set="${d}" aria-pressed="${draft.cycle === d}">วันที่ ${d}</button>`).join('')}</div>
-      <label class="field" style="margin-top:14px"><span>หรือเลือกวันอื่น</span><select id="onb-cyc">${Array.from({ length: 28 }, (_, i) => opt(String(i + 1), `วันที่ ${i + 1}`, draft.cycle === i + 1)).join('')}</select></label>`}</div>
-      <div class="onb-f"><button class="btn primary block" data-o="next2">ต่อไป</button><button class="btn block" data-o="back1">ย้อนกลับ</button></div>`;
-  } else {
-    el.innerHTML = `<div class="tri" aria-hidden="true"></div><div class="onb-top">${stepTag(3)}</div>
-      <div class="onb-b"><h2 style="font-size:24px">พร้อมแล้ว</h2>
-      <div class="card rows" style="margin-top:16px">
-        <div class="row"><span class="ic" style="background:var(--signal);color:#000;border-color:#000">${ic('plus')}</span><span class="mid"><span class="n">จดทันทีหลังสแกนจ่าย</span><span class="s">ปุ่ม + สีเหลืองตรงกลาง — รายการที่จดบ่อยจะขึ้นให้แตะทีเดียว</span></span></div>
-        <div class="row"><span class="ic">${ic('calendar')}</span><span class="mid"><span class="n">ใส่บิลประจำ</span><span class="s">ค่าห้อง ค่าเน็ต Subscription → "ใช้ได้" จะแม่นขึ้นทันที</span></span></div>
-        <div class="row"><span class="ic">${ic('tag')}</span><span class="mid"><span class="n">ยังไม่ต้องตั้งงบ</span><span class="s">จดสัก 2–4 สัปดาห์ แล้วตั้งงบจากตัวเลขจริง</span></span></div>
-        <div class="row"><span class="ic">${ic('backup')}</span><span class="mid"><span class="n">สำรองข้อมูลสัปดาห์ละครั้ง</span><span class="s">เมนู เพิ่มเติม › สำรองข้อมูล</span></span></div>
-      </div></div>
-      <div class="onb-f"><button class="btn primary block" data-o="finish">เริ่มใช้ NEXUS</button><button class="btn block" data-o="bills">เพิ่มบิลประจำเลย</button></div>`;
-  }
-  const on = (k: string, fn: () => void) => el!.querySelector(`[data-o="${k}"]`)?.addEventListener('click', fn);
-  const keepBal = () => el!.querySelectorAll<HTMLInputElement>('[data-bal]').forEach(i => { draft.bal[i.dataset.bal!] = i.value; });
-  on('start', () => onboarding(1, draft));
-  on('demo', () => { loadDemo(svc); setPrefs({ demo: true, onboarded: true }); el!.remove(); render(); U.toast('โหมดตัวอย่าง — ลองกดได้ทุกอย่าง'); });
-  on('back0', () => { keepBal(); onboarding(0, draft); });
-  on('next1', () => {
-    keepBal();
-    try { for (const [id, v] of Object.entries(draft.bal)) if (v.trim()) parseBaht(v); } catch { U.toast('ยอดเงินไม่ถูกต้อง', { error: true }); return; }
-    onboarding(2, draft);
-  });
-  el.querySelectorAll<HTMLButtonElement>('[data-onb-mode]').forEach(b => b.addEventListener('click', () => { draft.none = b.dataset.onbMode === 'none'; if (draft.none) draft.cycle = 1; onboarding(2, draft); }));
-  el.querySelectorAll<HTMLButtonElement>('[data-cyc-set]').forEach(b => b.addEventListener('click', () => { draft.cycle = Number(b.dataset.cycSet); onboarding(2, draft); }));
-  el.querySelector('#onb-cyc')?.addEventListener('change', e => { draft.cycle = Number((e.target as HTMLSelectElement).value); onboarding(2, draft); });
-  on('back1', () => onboarding(1, draft));
-  on('next2', () => {
-    for (const [id, v] of Object.entries(draft.bal)) if (v.trim()) svc.updateAccount(id, { openingBalance: parseBaht(v) });
-    svc.updateSettings({ cycleStartDay: draft.cycle, incomeMode: draft.none ? 'none' : 'regular' });
-    onboarding(3, draft);
-  });
-  const finish = (to?: string) => { setPrefs({ onboarded: true, demo: false, lastBoot: svc.today() }); el!.remove(); if (to) location.hash = to; render(); };
-  on('finish', () => finish('#home'));
-  on('bills', () => { finish('#plan-bills'); setTimeout(() => billForm(), 250); });
-  el.querySelector('#onb-restore')?.addEventListener('change', async e => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) { el!.remove(); await restore(f); } });
-  el.scrollTop = 0;
-  (el.querySelector('input,button') as HTMLElement | null)?.focus();
-}
-
-// ------------------------------------------------------------------ DAILY BOOT LOG (spec 6)
-/** First open (or resume) of the Bangkok day, after onboarding; never in demo, when switched off, or under reduced motion.
- *  (prefs.onboarded, not the load-time firstRun flag, so a session that onboarded and stays open overnight still gets it.) */
-function shouldBoot() {
-  if (!prefs.onboarded || $('#onb') || prefs.demo || prefs.bootLog === false) return false;
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
-  return prefs.lastBoot !== svc.today();
-}
-
-/** Terminal lines. Labels are English (it is a terminal); names are the user's own. A line with nothing to say is left out. */
-function bootLines(): string {
-  const today = svc.today();
-  let i = 0;
-  const line = (html: string, cls = '') => `<div class="bl ${cls}" style="--i:${i++}">${html}</div>`;
-  const row = (label: string, value: string, cls: string) =>
-    line(`<span aria-hidden="true">&gt; </span>${esc(label)} <span aria-hidden="true">${'.'.repeat(Math.max(3, 20 - label.length))}</span> <span class="${cls}">${value}</span>`);
-  const out: string[] = [];
-  out.push(line(`<span aria-hidden="true">&gt; </span>BOOT SEQUENCE  <span class="b-dim">${today.replace(/-/g, '.')} ${bkkTime()}</span>`));
-  const entries = svc.snapshot().transactions.length;
-  if (entries) out.push(row('LEDGER', `${entries.toLocaleString('en-US')} ENTRIES`, 'b-info'));
-
-  const accs = svc.getAccounts();
-  const bal = accs.reduce((a, x) => a + x.balance, 0);
-  if (bal || svc.snapshot().transactions.length) out.push(row('BALANCE', baht(bal), 'b-sig'));
-
-  let shortfall = false;
-  if (svc.getSettings().incomeMode === 'none') {
-    const r = svc.getRunway();
-    if (r.days !== null) out.push(row('RUNWAY', `${r.days > 999 ? '999+' : r.days} DAYS`, r.days < 30 ? 'b-warn' : 'b-sig'));
-  } else {
-    const st = svc.getSafeToSpend();
-    if (st.shortfall > 0) { shortfall = true; out.push(row('SHORTFALL', baht(st.shortfall), 'b-neg')); }
-    else if (st.safeToSpend > 0) out.push(row('SAFE TO SPEND', `${baht(st.safeToSpend)}<span class="b-dim"> · ${U.bahtParts(st.perDay).int}/D</span>`, 'b-sig'));
-  }
-
-  const bud = svc.getBudgets();
-  const plan = bud.lines.reduce((a, l) => a + l.plan, 0), spent = bud.lines.reduce((a, l) => a + l.spent, 0);
-  if (plan > 0) {
-    const cyc = svc.getSafeToSpend().cycle;
-    const elapsed = (daysBetween(cyc.from, today) + 1) / daysBetween(cyc.from, cyc.to);
-    const pct = Math.round((spent / plan) * 100);
-    out.push(row('MONTH BUDGET', `${pct}% <span class="b-dim">USED</span>`, pct > elapsed * 100 + 10 ? 'b-warn' : 'b-pos'));
-  }
-
-  const cycBills = svc.getUpcomingBills();
-  const unpaid = cycBills.filter(b => !b.paid).sort((a, b) => a.due.localeCompare(b.due));
-  if (unpaid.length) {
-    out.push(row('BILLS DUE', `${unpaid.length} PENDING`, 'b-warn'));
-    for (const b of unpaid.slice(0, 3)) out.push(line(`· ${esc(b.name)} ${baht(b.amount)} — ${esc(U.relDays(daysBetween(today, b.due)))}`, 'sub'));
-  } else if (cycBills.length) out.push(row('BILLS DUE', 'ALL PAID', 'b-pos'));
-
-  const raw = new Map(svc.snapshot().goals.map(g => [g.id, g]));
-  const goal = svc.getGoals().filter(g => g.status !== 'done' && raw.get(g.goalId)?.targetDate)
-    .sort((a, b) => raw.get(a.goalId)!.targetDate!.localeCompare(raw.get(b.goalId)!.targetDate!))[0];
-  if (goal) out.push(row(`GOAL / ${goal.name}`, `${goal.percent}%`, 'b-info'));
-
-  const year = Number(today.slice(0, 4));
-  if (svc.getTax(year).projected.totalGross > 0) out.push(row('TAX P.N.D.90', `READY ${year + 1}.03`, 'b-info'));
-
-  const name = prefs.name?.trim();
-  out.push(line(shortfall
-    ? `<span class="b-warn">WARNING: SHORTFALL</span><i class="boot-cur" aria-hidden="true"></i>`
-    : `<span class="b-pos">ALL SYSTEMS ONLINE.</span> WELCOME BACK${name ? `, ${esc(name.toUpperCase())}` : '.'}<i class="boot-cur" aria-hidden="true"></i>`, 'end'));
-  return out.join('');
-}
-
-/** Full-screen daily summary. All text is in the DOM from the start (animation only hides it visually). */
-function showBootLog() {
-  setPrefs({ lastBoot: svc.today() });
-  const el = document.createElement('div');
-  el.id = 'boot';
-  el.className = 'boot';
-  el.setAttribute('role', 'dialog');
-  el.setAttribute('aria-modal', 'true');
-  el.setAttribute('aria-label', 'สรุปประจำวัน');
-  el.innerHTML = `<div class="boot-scan" aria-hidden="true"></div>
-    <div class="boot-in">
-      <div class="boot-head"><i class="tri-v boot-tri" aria-hidden="true"></i>
-        <div><b class="boot-logo">NEXUS</b><span class="boot-ver">PERSONAL FINANCE OS · v${APP_VERSION}</span></div>
-        <i class="boot-cross" aria-hidden="true"></i></div>
-      <section class="boot-term">
-        <div class="boot-th" aria-hidden="true"><span>// DAILY BOOT LOG</span><span>TTY-01</span></div>
-        ${bootLines()}
-        <i class="boot-hatch" aria-hidden="true"></i>
-      </section>
-      <button type="button" class="btn primary boot-enter">ENTER NEXUS<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8 4l4 4-4 4"/></svg></button>
-      <p class="boot-hint">แสดงครั้งแรกของวัน · แตะที่ไหนก็ได้เพื่อข้าม</p>
-    </div>`;
-  document.body.append(el);
-  document.body.style.overflow = 'hidden';
-  let done = false;
-  const close = (e?: Event) => {
-    e?.preventDefault(); e?.stopPropagation();
-    if (done) return;
-    done = true;
-    window.removeEventListener('keydown', onKey, true);
-    el.classList.add('out');
-    setTimeout(() => { el.remove(); document.body.style.overflow = ''; ($('#view h1') as HTMLElement | null)?.focus(); }, 300);
-  };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') close(e);
-    else e.stopPropagation(); // e.g. N must not open quick add behind the overlay; Tab still moves focus
-  };
-  el.addEventListener('click', close);
-  window.addEventListener('keydown', onKey, true);
-  ($('.boot-enter', el) as HTMLElement).focus();
-}
-
 // ------------------------------------------------------------------ events (delegated)
 function afterRender(r: Route) {
-  afterHome();
   if (r.page === 'ledger') afterLedger();
-  if (r.page === 'plan') { afterBudget(); afterBills(); afterGoals(); }
-  if (r.page === 'more' && r.sub === 'settings') {
-    $('#set-cycle')?.addEventListener('change', e => { if (tryDo(() => svc.updateSettings({ cycleStartDay: Number((e.target as HTMLSelectElement).value) }))) U.toast('บันทึกแล้ว'); });
-    $('#set-taxres')?.addEventListener('change', e => { const v = (e.target as HTMLInputElement).value; if (tryDo(() => svc.updateSettings({ monthlyTaxReserve: v.trim() ? parseBaht(v) : 0 }))) U.toast('บันทึกแล้ว'); });
-    $('#set-hap')?.addEventListener('change', e => { const on = (e.target as HTMLInputElement).checked; setPrefs({ haptics: on }); U.setHaptics(on); });
-    $('#set-name')?.addEventListener('change', e => { setPrefs({ name: (e.target as HTMLInputElement).value.trim() || undefined }); U.toast('บันทึกแล้ว'); });
-    $('#set-boot')?.addEventListener('change', e => { setPrefs({ bootLog: (e.target as HTMLInputElement).checked }); });
-  }
-  if (r.page === 'more' && r.sub === 'backup') $('#restore')?.addEventListener('change', e => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) restore(f); (e.target as HTMLInputElement).value = ''; });
-  if (r.page === 'more' && r.sub === 'tax') $('#rate408')?.addEventListener('change', e => { const v = Number((e.target as HTMLInputElement).value); if (tryDo(() => svc.updateSettings({ section408DeductionRate: v / 100 }))) render(); });
+  else if (r.page === 'plan') { afterBudget(); afterBills(); afterGoals(); }
+  else if (r.page === 'more') { afterSystem(); afterBackup(); afterSettings(); }
+  else afterHome();
 }
 
+const ACTIONS: Record<string, (v: string, d: DOMStringMap) => void> = {
+  add: (_, d) => openQuickAdd(d.date ? { date: d.date } : {}),
+  'new-bill': () => billForm(), 'new-goal': () => goalForm(),
+  ...systemActions, ...accountActions, ...taxActions, ...backupActions, ...settingsActions, ...onboardingActions,
+};
 document.addEventListener('click', e => {
-  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-h],[data-tx],[data-pay],[data-plan],[data-bill],[data-g],[data-acc],[data-cat],[data-cattab],[data-l],[data-p],[data-href],[data-taxyear],[data-taxbasis],[data-allow],[data-setreserve],[data-income]');
-  if (!t || t.closest('.sheet') && !t.matches('[data-href]')) return;
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-h],[data-tx],[data-pay],[data-plan],[data-bill],[data-g],[data-l],[data-p]');
+  if (!t || t.closest('.sheet,.onb')) return;
   const d = t.dataset;
-  if (d.act) {
-    const a = d.act;
-    if (a === 'add') openQuickAdd(d.date ? { date: d.date } : {});
-    else if (a === 'new-bill') billForm();
-    else if (a === 'new-goal') goalForm();
-    else if (a === 'new-acc') accountForm();
-    else if (a === 'new-cat') categoryForm();
-    else if (a === 'new-allow') allowanceForm();
-    else if (a === 'export-json') exportJson();
-    else if (a === 'export-csv') { U.download(`nexus-${svc.today()}.csv`, svc.exportCsv(), 'text/csv;charset=utf-8'); }
-    else if (a === 'reset') U.confirmSheet({ title: 'ล้างข้อมูลทั้งหมด?', danger: true, ok: 'ล้างข้อมูล', body: 'รายการ บัญชี บิล และเป้าหมายทั้งหมดในเครื่องนี้จะถูกลบ ย้อนกลับไม่ได้ ถ้ายังไม่ได้สำรอง ให้กดยกเลิกแล้วดาวน์โหลดไฟล์สำรองก่อน', onOk: () => { svc.replaceAll(defaultData()); setPrefs({ onboarded: false, demo: false, lastBackup: undefined }); location.hash = '#home'; render(); onboarding(); } });
-    else if (a === 'end-demo') U.confirmSheet({ title: 'เริ่มใช้จริง?', ok: 'ล้างข้อมูลตัวอย่าง', body: 'ข้อมูลตัวอย่างทั้งหมดจะถูกล้าง แล้วเริ่มตั้งค่าบัญชีของคุณ', onOk: () => { svc.replaceAll(defaultData()); setPrefs({ demo: false, onboarded: false }); location.hash = '#home'; render(); onboarding(1); } });
-    else if (a === 'install' && env.installEvt) { env.installEvt.prompt(); env.installEvt.userChoice.finally(() => { env.installEvt = null; setPrefs({ dismissInstall: true }); render(); }); }
-    return;
-  }
+  if (d.act) return ACTIONS[d.act]?.(d.v ?? '', d);
   if (d.h) return homeAction(d.h);
   if (d.l) return ledgerAction(d);
   if (d.p) return planAction(d);
@@ -648,22 +112,13 @@ document.addEventListener('click', e => {
   if (d.plan) return openPlan(d.plan);
   if (d.bill) return billForm(svc.getBills().find(b => b.id === d.bill));
   if (d.g) return goalAction(d, () => openQuickAdd({ type: 'transfer' }));
-  if (d.acc) return accountForm(svc.getAccounts(true).find(a => a.id === d.acc));
-  if (d.cat) return categoryForm(svc.getCategories(true).find(c => c.id === d.cat));
-  if (d.allow !== undefined) return allowanceForm(Number(d.allow));
-  if (d.cattab) { st.catTab = d.cattab as Category['kind']; return render(); }
-  if (d.href) { location.hash = d.href; return; }
-  if (d.income) { if (tryDo(() => svc.updateSettings({ incomeMode: d.income as 'regular' | 'none' }))) { U.toast(d.income === 'none' ? 'หน้าหลักจะแสดงว่าเงินพอใช้อีกกี่วัน' : 'กลับเป็นโหมดรอบเงินเดือน'); render(); } return; }
-  if (d.taxyear) { st.taxYear = Number(d.taxyear); return render(); }
-  if (d.taxbasis) { st.taxBasis = d.taxbasis as any; return render(); }
-  if (d.setreserve) { svc.updateSettings({ monthlyTaxReserve: Number(d.setreserve) }); U.toast(`กันเงินภาษีเดือนละ ${baht(Number(d.setreserve))}`); return render(); }
 });
 
 // keyboard: N = new, digits into open keypad, Enter = save, Esc = close
 document.addEventListener('keydown', e => {
   const tag = (e.target as HTMLElement).tagName;
   const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
-  if (e.key === 'Escape' && U.sheetOpen()) { U.closeSheet(); return; }
+  if (e.key === 'Escape' && U.sheetOpen()) { e.preventDefault(); U.closeSheet(); return; }   // handled: the browser must not also go back
   const el = U.sheetEl();
   if (el && !typing && el.querySelector('.keypad')) {
     const map: Record<string, string> = { Backspace: 'bs', '+': '+', '.': '.', Enter: 'ok' };
@@ -671,7 +126,7 @@ document.addEventListener('keydown', e => {
     if (k) { e.preventDefault(); const btn = el.querySelector<HTMLButtonElement>(`[data-k="${k}"]`); if (btn && !btn.disabled) btn.click(); }
     return;
   }
-  if (!U.sheetOpen() && !typing && !$('#onb') && (e.key === 'n' || e.key === 'N' || e.key === '+')) { e.preventDefault(); openQuickAdd(); }
+  if (!U.sheetOpen() && !typing && !onboardingOpen() && (e.key === 'n' || e.key === 'N' || e.key === '+')) { e.preventDefault(); openQuickAdd(); }
 });
 
 document.addEventListener('click', e => { if ((e.target as HTMLElement).closest('.skip')) { e.preventDefault(); $('#view')!.focus(); } });
@@ -683,6 +138,7 @@ document.addEventListener('visibilitychange', () => { // new day / other tab
   // installed PWAs often resume instead of reloading on a new day: show the day's boot log here too
   if (shouldBoot() && !U.sheetOpen() && !$('#boot')) showBootLog();
 });
+window.addEventListener('appinstalled', () => void keepStorage());   // browsers are readier to say yes to an installed app
 window.addEventListener('beforeinstallprompt', (e: any) => { e.preventDefault(); env.installEvt = e; if (route().page === 'home') render(); });
 
 // ------------------------------------------------------------------ start
@@ -696,7 +152,6 @@ else {
   if (add === 'expense' || add === 'income' || add === 'transfer') { openQuickAdd({ type: add }); history.replaceState(null, '', location.pathname + location.hash); }
   else if (shouldBoot()) showBootLog();
 }
-try { (navigator as any).storage?.persist?.(); } catch { /* ignore */ }
 if ('serviceWorker' in navigator && location.protocol === 'https:' && !/claude|anthropic/.test(location.hostname)) {
   navigator.serviceWorker.register('./sw.js').then(reg => {
     reg.addEventListener('updatefound', () => {

@@ -54,10 +54,12 @@ function runwayFigure() {
 }
 
 // ---------------- notices kept from v3 ----------------
+/** Remind after this many days without a backup. */
+export const BACKUP_DAYS = 14;
 function notices(today: string) {
   const out: string[] = [];
   const last = prefs.lastBackup;
-  if (!prefs.demo && svc.snapshot().transactions.length >= 15 && (!last || daysBetween(last, today) > 14)) {
+  if (!prefs.demo && svc.snapshot().transactions.length >= 15 && (!last || daysBetween(last, today) > BACKUP_DAYS)) {
     out.push(`<div class="note o"><span>${last ? `สำรองข้อมูลล่าสุด ${daysBetween(last, today)} วันก่อน` : 'ยังไม่เคยสำรองข้อมูล'} ข้อมูลอยู่ในเครื่องนี้เท่านั้น</span><a class="bt" href="#more-backup">สำรอง</a></div>`);
   }
   if (env.installEvt && !prefs.dismissInstall) out.push('<div class="note"><span>ติดตั้งเป็นแอป เปิดจากหน้าจอหลักและใช้แบบออฟไลน์ได้</span><button class="bt" data-act="install">ติดตั้ง</button></div>');
@@ -237,10 +239,13 @@ export function afterHome() {
     drawDay();
   });
 }
+const lastMissed = (days: DaySummary[]) => days.filter(x => x.state === 'missed').at(-1)?.date ?? null;
+/** Open the home page on the latest day that was never logged. */
+export function showMissed() { picked = lastMissed(svc.getDays()); location.hash = '#home'; }
 export function homeAction(action: string) {
   const days = svc.getDays(), d = selected(days).date;
   if (action === 'aside') return openAside();
-  if (action === 'missed') { picked = days.filter(x => x.state === 'missed').at(-1)?.date ?? null; drawDay(); $('#h-day')?.focus({ preventScroll: true }); return; }
+  if (action === 'missed') { picked = lastMissed(days); drawDay(); $('#h-day')?.focus({ preventScroll: true }); return; }
   if (action === 'quiet' && tryDo(() => svc.markQuietDay(d))) {
     env.render();
     U.toast(`${dayName(d)} ไม่ได้ใช้เงิน`, { undo: () => { svc.unmarkQuietDay(d); env.render(); } });

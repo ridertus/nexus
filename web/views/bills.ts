@@ -1,7 +1,9 @@
 // Plan / bills: a route through the cycle with the money left after each stop, then every bill.
+import type { Bill } from '../../src/types.js';
 import type { BillStop } from '../../src/engines/safe-to-spend.js';
 import { daysBetween } from '../../src/dates.js';
-import { prevDay, svc } from '../core.js';
+import { env, guard, prevDay, prefs, svc, tryDo } from '../core.js';
+import { amountOf, check, checked, field, formSheet, opt, val } from '../forms.js';
 import * as U from '../ui.js';
 import { icon, num } from './parts.js';
 
@@ -52,3 +54,37 @@ export function afterBills() {
 }
 window.addEventListener('resize', afterBills);
 document.fonts?.ready.then(afterBills);
+
+// ---------------- pay, add, edit ----------------
+export function payBill(id: string) {
+  const b = svc.getBills().find(x => x.id === id)!;
+  const t = guard(() => svc.payBill(id));
+  if (!t) return;
+  U.buzz(15); env.render();
+  U.toast(`จ่าย ${b.name} ${num(b.amount)}`, { undo: () => { if (tryDo(() => svc.voidTransaction(t.id, 'undo'))) env.render(); } });
+}
+
+export function billForm(b?: Bill) {
+  const cats = svc.getCategories(true).filter(c => c.kind === 'expense' && (!c.archived || c.id === b?.categoryId)), accs = svc.getAccounts();
+  const home = cats.find(c => c.id === 'cat_home')?.id ?? cats[0]?.id;
+  const el = formSheet({
+    title: b ? 'แก้ไขบิล' : 'เพิ่มบิลประจำ',
+    body: field('ชื่อ', `<input name="name" value="${esc(b?.name ?? '')}" placeholder="เช่น ค่าห้อง, Netflix" maxlength="40" autocomplete="off">`)
+      + `<div class="fr">${field('จำนวน (บาท)', `<input name="amount" inputmode="decimal" value="${b ? b.amount / 100 : ''}" autocomplete="off">`)}${field('รอบ', `<select name="cadence">${opt('monthly', 'ทุกเดือน', b?.cadence !== 'yearly')}${opt('yearly', 'ทุกปี', b?.cadence === 'yearly')}</select>`)}</div>`
+      + `<div class="fr">${field('วันที่ครบกำหนด', `<select name="day">${Array.from({ length: 31 }, (_, i) => opt(String(i + 1), String(i + 1), (b?.dueDay ?? 1) === i + 1)).join('')}</select>`)}${field('เดือน', `<select name="month">${U.MON.map((m, i) => opt(String(i + 1), m, (b?.dueMonth ?? 1) === i + 1)).join('')}</select>`)}</div>`
+      + field('หมวด', `<select name="cat">${cats.map(c => opt(c.id, c.name, (b?.categoryId ?? home) === c.id)).join('')}</select>`)
+      + field('จ่ายจากบัญชี', `<select name="acc">${accs.map(a => opt(a.id, a.name, (b?.accountId ?? prefs.lastAccount) === a.id)).join('')}</select>`)
+      + check('sub', !!b?.isSubscription, 'เป็น Subscription') + (b ? check('active', b.active, 'ใช้งานอยู่ (ปิดเมื่อยกเลิกบริการแล้ว)') : ''),
+    onSave: f => {
+      const cadence = val(f, 'cadence') as Bill['cadence'];
+      const data = { name: val(f, 'name'), amount: amountOf(val(f, 'amount')), cadence, dueDay: Number(val(f, 'day')), dueMonth: cadence === 'yearly' ? Number(val(f, 'month')) : undefined, categoryId: val(f, 'cat'), accountId: val(f, 'acc'), isSubscription: checked(f, 'sub') };
+      if (!data.name) throw new Error('ใส่ชื่อบิล');
+      if (data.amount <= 0) throw new Error('ใส่จำนวนเงิน');
+      if (b) svc.updateBill(b.id, { ...data, active: checked(f, 'active') }); else svc.addBill(data);
+      U.toast(b ? 'บันทึกแล้ว' : `เพิ่มบิล ${data.name}`);
+    },
+  });
+  const month = $<HTMLSelectElement>('[name=month]', el)!, cadence = $<HTMLSelectElement>('[name=cadence]', el)!;
+  const sync = () => { month.closest<HTMLElement>('.fd')!.hidden = cadence.value !== 'yearly'; };
+  cadence.addEventListener('change', sync); sync();
+}

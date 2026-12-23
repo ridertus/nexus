@@ -1,6 +1,7 @@
 // Plan: the three plates on top (budget, bills, goals) and the budget page.
 import { catIcon } from '../icons.js';
 import { env, maps, svc, tryDo } from '../core.js';
+import { amountSheet } from '../forms.js';
 import * as U from '../ui.js';
 import { catColor, figureEm, icon, num, whole, wholeUp } from './parts.js';
 
@@ -79,4 +80,14 @@ export function planAction(d: DOMStringMap) {
   }
   U.buzz(5);
   env.render();
+}
+
+/** Type the budget of a category. */
+export function openPlan(catId: string) {
+  const c = svc.getCategories(true).find(x => x.id === catId)!, avg = svc.getAverageSpent(catId);
+  amountSheet({
+    title: `งบ ${c.name} ต่อรอบ`, initial: c.monthlyPlan,
+    sub: avg ? `เฉลี่ย 3 รอบที่ผ่านมา ${num(Math.round(avg / 100) * 100)} ใส่ 0 เพื่อยกเลิกงบ` : 'ใส่ 0 เพื่อยกเลิกงบ',
+    onSave: v => { if (tryDo(() => svc.setPlans({ [catId]: v }))) { U.closeSheet(); env.render(); U.toast(v ? `ตั้งงบ ${c.name} ${num(v)}` : `ยกเลิกงบ ${c.name}`); } },
+  });
 }
