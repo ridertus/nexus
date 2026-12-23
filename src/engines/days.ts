@@ -1,7 +1,7 @@
 // Day by day view of the current cycle: what was spent, what is due, and which days were never logged.
 import type { NexusData, DateStr, ID } from '../types.js';
 import type { Satang } from '../money.js';
-import { addDays, cycleFor } from '../dates.js';
+import { addDays, cycleFor, type DateRange } from '../dates.js';
 import { isEverydayExpense, live } from './ledger.js';
 import { calculateRunway } from './runway.js';
 import { billsInCycle, calculateSafeToSpend, type UpcomingBill } from './safe-to-spend.js';
@@ -43,8 +43,8 @@ export function calculateToday(data: NexusData, asOf: DateStr): TodaySummary {
   return { spent, allowance, left: allowance - spent };
 }
 
-export function calculateDays(data: NexusData, asOf: DateStr): DaySummary[] {
-  const cycle = cycleFor(asOf, data.settings.cycleStartDay);
+/** `cycle`: another cycle to look at; states are still relative to `asOf`. */
+export function calculateDays(data: NexusData, asOf: DateStr, cycle: DateRange = cycleFor(asOf, data.settings.cycleStartDay)): DaySummary[] {
   const txs = live(data.transactions);
   const first = txs.reduce<DateStr | null>((m, t) => (!m || t.date < m ? t.date : m), null);
   const quiet = new Set(data.quietDays ?? []);

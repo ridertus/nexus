@@ -1,10 +1,11 @@
 // NEXUS PWA — all views. Engine = ../src (same code + tests as the CLI).
-import type { Transaction, Category, Account, Bill, Goal } from '../src/types.js';
+import type { Category, Account, Bill, Goal } from '../src/types.js';
 import { parseBaht } from '../src/money.js';
 import { defaultData } from '../src/seed.js';
 import { daysBetween, parseDate } from '../src/dates.js';
-import { cycleAt, cycleLabel, env, firstRun, guard, maps, prefs, prevDay, setPrefs, storage, svc, tryDo } from './core.js';
+import { cycleAt, env, firstRun, guard, prefs, prevDay, setPrefs, svc, tryDo } from './core.js';
 import { drawTopo } from './topo.js';
+import { afterLedger, ledgerAction, viewLedger } from './views/ledger.js';
 import { openEditTx, openQuickAdd } from './views/entry.js';
 import { amountDisplay, bindKeypad, evalExpr, keypadHtml } from './keypad.js';
 import { afterHome, homeAction, viewHome } from './views/home.js';
@@ -21,7 +22,6 @@ U.setHaptics(prefs.haptics);
 
 type Route = { page: string; sub?: string };
 const st = {
-  ledger: { offset: 0, type: 'all' as 'all' | Transaction['type'], q: '', voided: false },
   catTab: 'expense' as Category['kind'],
   taxBasis: 'projected' as 'projected' | 'actual',
   taxYear: Number(svc.today().slice(0, 4)),
@@ -49,28 +49,6 @@ function numCur(satang: number, unit = '฿') {
 }
 const statusChip = (cls: 'pos' | 'warn' | 'neg' | 'info' | 'none', en: string, th: string) =>
   `<span class="schip ${cls}"><span aria-hidden="true">${en}</span><span class="sr">${esc(th)}</span></span>`;
-
-function txRow(t: Transaction, m = maps()) {
-  const c = t.categoryId ? m.cats.get(t.categoryId) : undefined;
-  const a = m.accs.get(t.accountId);
-  const to = t.toAccountId ? m.accs.get(t.toAccountId) : undefined;
-  let icon = 'transfer', name = '', sub = '', amt = '', cls = '';
-  if (t.type === 'transfer') {
-    name = t.goalId ? `ออม · ${esc(svc.snapshot().goals.find(g => g.id === t.goalId)?.name ?? 'เป้าหมาย')}` : esc(t.note || 'โอนระหว่างบัญชี');
-    sub = `${esc(a?.name)} → ${esc(to?.name)}`;
-    amt = baht(t.amount); cls = 'muted';
-  } else {
-    icon = c ? catIcon(c) : 'other';
-    name = esc(t.note || c?.name || '—');
-    sub = `${esc(t.note ? c?.name ?? '' : '')}${t.note ? ' · ' : ''}${esc(a?.name)}`;
-    amt = t.type === 'income' ? baht(t.amount, { sign: true }) : '−' + baht(t.amount);
-    cls = t.type === 'income' ? 'pos' : '';
-  }
-  return `<button class="row ${t.voided ? 'voided' : ''}" data-tx="${t.id}">
-    <span class="ic ${t.type === 'income' ? 'in' : ''}">${ic(icon)}</span>
-    <span class="mid"><span class="n">${name}${t.source === 'ai' ? '<span class="badge-ai">AI</span>' : ''}</span><span class="s">${sub}${t.voided ? ' · ยกเลิกแล้ว' : ''}</span></span>
-    <span class="amt ${cls}">${amt}</span></button>`;
-}
 
 // ------------------------------------------------------------------ shell
 const NAV = [
@@ -117,7 +95,7 @@ function render() {
   $$('.nav [data-nav]').forEach(a => { if (a.getAttribute('data-nav') === 'more' && r.page === 'more') a.setAttribute('aria-current', 'page'); });
   $('#demo')!.innerHTML = prefs.demo ? `<div class="demo-bar"><div class="in"><b>โหมดตัวอย่าง</b><span>ข้อมูลสมมติ ลองกดเล่นได้เลย</span><button data-act="end-demo">เริ่มใช้จริง</button></div></div>` : '';
   const views: Record<string, () => [string, string]> = {
-    home: () => ['', viewHome()], ledger: viewLedger, plan: () => viewPlan(r.sub), more: () => viewMore(r.sub),
+    home: () => ['', viewHome()], ledger: () => ['', viewLedger()], plan: () => viewPlan(r.sub), more: () => viewMore(r.sub),
   };
   const [head, body] = (views[r.page] ?? views.home!)();
   $('#topbar')!.innerHTML = topbar();
@@ -201,101 +179,6 @@ function budRow(l: { categoryId: string; name: string; plan: number; spent: numb
     <div class="top"><span class="n">${esc(l.name)}</span><span class="v">${baht(l.spent)} <span>/ ${baht(l.plan)}</span></span></div>
     <div class="seg" role="img" aria-label="ใช้ไป ${Math.round(l.percentUsed)}%"><i class="${cls}" style="width:${Math.min(100, l.percentUsed)}%"></i></div>
     <div class="bot"><span class="${cls === 'over' ? 'neg' : cls === 'warn' ? 'warn' : ''}">${l.over ? `เกินงบ ${baht(-l.remaining)}` : `เหลือ ${baht(l.remaining)}`}</span><span>${Math.round(l.percentUsed)}%${cls === 'warn' ? ' · ใช้เร็วกว่าแผน' : ''}</span></div></button>`;
-}
-
-// ------------------------------------------------------------------ LEDGER
-function viewLedger(): [string, string] {
-  const L = st.ledger;
-  const cyc = cycleAt(L.offset);
-  const all = svc.getTransactions({ from: cyc.from, to: cyc.to });
-  const inc = all.filter(t => t.type === 'income').reduce((a, t) => a + t.amount, 0);
-  const exp = all.filter(t => t.type === 'expense').reduce((a, t) => a + t.amount, 0);
-  const body = `
-  <div class="sec" style="margin-top:16px">
-    <div style="display:flex;align-items:center;gap:6px">
-      <button class="icon-btn" data-cyc="-1" aria-label="รอบก่อนหน้า">${ic('back')}</button>
-      <div style="flex:1;text-align:center"><div class="micro" aria-hidden="true">CYCLE ${L.offset === 0 ? 'NOW' : (L.offset > 0 ? '+' : '') + L.offset}</div><div style="font-weight:600">${esc(cycleLabel(cyc))}</div></div>
-      <button class="icon-btn" data-cyc="1" aria-label="รอบถัดไป" ${L.offset >= 0 ? 'disabled style="opacity:.3"' : ''}><span style="display:block;transform:scaleX(-1)">${ic('back')}</span></button>
-    </div>
-    <div class="tiles" style="margin-top:8px">
-      <div class="tile"><div class="l">รายรับ</div><div class="v pos">${baht(inc)}</div></div>
-      <div class="tile"><div class="l">รายจ่าย</div><div class="v">${baht(exp)}</div></div>
-      <div class="tile"><div class="l">คงเหลือ</div><div class="v ${inc - exp < 0 ? 'neg' : ''}">${inc - exp < 0 ? '−' + baht(exp - inc) : baht(inc - exp)}</div></div>
-    </div>
-  </div>
-  <div class="sec">${secH('CASH FLOW', 'กระแสเงิน 6 เดือน', 'arrowDR')}<div class="card chart" id="chart" style="position:relative"></div></div>
-  <div class="sec">
-    ${secH('LEDGER', 'รายการในรอบ', 'list')}
-    <div class="search"><span aria-hidden="true">${ic('search')}</span><input id="q" type="search" placeholder="ค้นหาโน้ตหรือหมวด" value="${esc(L.q)}" aria-label="ค้นหารายการ" autocomplete="off"></div>
-    <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
-      <div class="segctl" style="flex:1;min-width:240px" role="group" aria-label="ประเภท">
-        ${(['all', 'expense', 'income', 'transfer'] as const).map(k => `<button data-ltype="${k}" aria-pressed="${L.type === k}">${{ all: 'ทั้งหมด', expense: 'จ่าย', income: 'รับ', transfer: 'โอน' }[k]}</button>`).join('')}
-      </div>
-      <label class="check" style="font-size:13px"><input type="checkbox" id="showv" ${L.voided ? 'checked' : ''}>แสดงที่ยกเลิก</label>
-    </div>
-    <div id="ledger-list" style="margin-top:8px"></div>
-  </div>`;
-  return [moduleHeader({ crumb: 'LEDGER', th: 'รายการ', en: 'TRANSACTIONS' }), body];
-}
-
-function renderLedgerList() {
-  const L = st.ledger;
-  const cyc = cycleAt(L.offset);
-  const txs = svc.getTransactions({ from: cyc.from, to: cyc.to, includeVoided: L.voided, type: L.type === 'all' ? undefined : L.type, text: L.q || undefined });
-  const el = $('#ledger-list');
-  if (!el) return;
-  if (!txs.length) { el.innerHTML = L.q ? emptyBox('NO MATCH', 'ไม่พบรายการ', 'ลองคำอื่น') : emptyBox('NO ENTRIES', 'ยังไม่มีรายการในรอบนี้'); return; }
-  const m = maps();
-  const groups = new Map<string, Transaction[]>();
-  for (const t of txs) { const g = groups.get(t.date) ?? []; g.push(t); groups.set(t.date, g); }
-  el.innerHTML = [...groups].map(([d, ts]) => {
-    const out = ts.filter(t => t.type === 'expense' && !t.voided).reduce((a, t) => a + t.amount, 0);
-    return `<div class="day-h"><b>${esc(U.dHeader(d, svc.today()))}</b><span>${out ? 'จ่าย ' + baht(out) : ''}</span></div><div class="card rows">${ts.map(t => txRow(t, m)).join('')}</div>`;
-  }).join('');
-}
-
-function renderChart() {
-  const el = $('#chart');
-  if (!el) return;
-  const data = svc.getCashFlow(6);
-  const W = 600, H = 170, padL = 44, padB = 22, padT = 8;
-  const max = Math.max(1, ...data.flatMap(d => [d.income, d.expense]));
-  const nice = (() => { const b = max / 100; const p = Math.pow(10, Math.floor(Math.log10(b))); const n = [1, 2, 2.5, 5, 10].find(x => x * p >= b)! * p; return n * 100; })();
-  const y = (v: number) => padT + (H - padT - padB) * (1 - v / nice);
-  const slot = (W - padL) / data.length, bw = Math.min(22, slot / 2 - 6);
-  const bar = (x: number, v: number, color: string) => {
-    if (v <= 0) return '';
-    const top = y(v), base = y(0), r = Math.min(4, (base - top) / 2);
-    return `<path d="M${x},${base} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${base} Z" fill="${color}"/>`;
-  };
-  const grid = [0, .5, 1].map(f => `<line x1="${padL}" x2="${W}" y1="${y(nice * f)}" y2="${y(nice * f)}" stroke="var(--line)" ${f ? 'stroke-dasharray="2 4"' : ''}/><text x="${padL - 6}" y="${y(nice * f) + 4}" text-anchor="end" font-size="11" fill="var(--ink-2)" font-family="var(--f-mono)">${U.bahtCompact(nice * f)}</text>`).join('');
-  const bars = data.map((d, i) => {
-    const cx = padL + slot * i + slot / 2;
-    const mo = Number(d.month.slice(5));
-    return `${bar(cx - bw - 1, d.income, 'var(--chart-in)')}${bar(cx + 1, d.expense, 'var(--chart-out)')}
-      <text x="${cx}" y="${H - 5}" text-anchor="middle" font-size="11.5" fill="var(--ink-2)">${U.MON[mo - 1]}</text>
-      <rect x="${padL + slot * i}" y="0" width="${slot}" height="${H}" fill="transparent" data-i="${i}" style="cursor:pointer"/>`;
-  }).join('');
-  el.innerHTML = `<div class="chart-legend"><span><i style="background:var(--chart-in)"></i>รายรับ</span><span><i style="background:var(--chart-out)"></i>รายจ่าย</span></div>
-    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="รายรับและรายจ่ายรายเดือน 6 เดือนล่าสุด">${grid}${bars}</svg>
-    <table class="sr"><caption>กระแสเงินรายเดือน</caption><tr><th>เดือน</th><th>รายรับ</th><th>รายจ่าย</th></tr>${data.map(d => `<tr><td>${d.month}</td><td>${baht(d.income)}</td><td>${baht(d.expense)}</td></tr>`).join('')}</table>
-    <div class="tip" hidden></div>`;
-  const tip = el.querySelector('.tip') as HTMLElement;
-  const svg = el.querySelector('svg')!;
-  const show = (i: number) => {
-    const d = data[i]!; const mo = Number(d.month.slice(5)); const yr = Number(d.month.slice(0, 4));
-    const r = svg.getBoundingClientRect(), er = el.getBoundingClientRect();
-    tip.hidden = false;
-    tip.innerHTML = `<div style="color:var(--block-ink-2)">${U.MON[mo - 1]} ${U.be(yr)}</div>รับ <b>${baht(d.income)}</b><br>จ่าย <b>${baht(d.expense)}</b><br>สุทธิ <b>${d.net < 0 ? '−' + baht(-d.net) : baht(d.net)}</b>`;
-    const x = r.left - er.left + ((padL + slot * i + slot / 2) / W) * r.width;
-    tip.style.left = `${Math.min(Math.max(x, 70), er.width - 70)}px`;
-    tip.style.top = `${r.top - er.top + 30}px`;
-  };
-  svg.querySelectorAll('rect[data-i]').forEach(rc => {
-    rc.addEventListener('mouseenter', () => show(Number(rc.getAttribute('data-i'))));
-    rc.addEventListener('click', () => show(Number(rc.getAttribute('data-i'))));
-  });
-  svg.addEventListener('mouseleave', () => { tip.hidden = true; });
 }
 
 // ------------------------------------------------------------------ PLAN
@@ -858,12 +741,7 @@ function showBootLog() {
 // ------------------------------------------------------------------ events (delegated)
 function afterRender(r: Route) {
   afterHome();
-  if (r.page === 'ledger') {
-    renderChart(); renderLedgerList();
-    const q = $('#q') as HTMLInputElement | null;
-    q?.addEventListener('input', () => { st.ledger.q = q.value; renderLedgerList(); });
-    $('#showv')?.addEventListener('change', e => { st.ledger.voided = (e.target as HTMLInputElement).checked; renderLedgerList(); });
-  }
+  if (r.page === 'ledger') afterLedger();
   if (r.page === 'more' && r.sub === 'settings') {
     $('#set-cycle')?.addEventListener('change', e => { if (tryDo(() => svc.updateSettings({ cycleStartDay: Number((e.target as HTMLSelectElement).value) }))) U.toast('บันทึกแล้ว'); });
     $('#set-taxres')?.addEventListener('change', e => { const v = (e.target as HTMLInputElement).value; if (tryDo(() => svc.updateSettings({ monthlyTaxReserve: v.trim() ? parseBaht(v) : 0 }))) U.toast('บันทึกแล้ว'); });
@@ -876,7 +754,7 @@ function afterRender(r: Route) {
 }
 
 document.addEventListener('click', e => {
-  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-h],[data-tx],[data-pay],[data-plan],[data-bill],[data-goal],[data-contrib],[data-acc],[data-cat],[data-cattab],[data-ltype],[data-cyc],[data-href],[data-taxyear],[data-taxbasis],[data-allow],[data-setreserve],[data-income]');
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act],[data-h],[data-tx],[data-pay],[data-plan],[data-bill],[data-goal],[data-contrib],[data-acc],[data-cat],[data-cattab],[data-l],[data-href],[data-taxyear],[data-taxbasis],[data-allow],[data-setreserve],[data-income]');
   if (!t || t.closest('.sheet') && !t.matches('[data-href]')) return;
   const d = t.dataset;
   if (d.act) {
@@ -895,6 +773,7 @@ document.addEventListener('click', e => {
     return;
   }
   if (d.h) return homeAction(d.h);
+  if (d.l) return ledgerAction(d);
   if (d.tx) return openEditTx(d.tx);
   if (d.pay) return payBill(d.pay);
   if (d.plan) return openPlan(d.plan);
@@ -905,8 +784,6 @@ document.addEventListener('click', e => {
   if (d.cat) return categoryForm(svc.getCategories(true).find(c => c.id === d.cat));
   if (d.allow !== undefined) return allowanceForm(Number(d.allow));
   if (d.cattab) { st.catTab = d.cattab as Category['kind']; return render(); }
-  if (d.ltype) { st.ledger.type = d.ltype as any; $$('[data-ltype]').forEach(b => b.setAttribute('aria-pressed', String(b === t))); return renderLedgerList(); }
-  if (d.cyc) { st.ledger.offset = Math.min(0, st.ledger.offset + Number(d.cyc)); return render(); }
   if (d.href) { location.hash = d.href; return; }
   if (d.income) { if (tryDo(() => svc.updateSettings({ incomeMode: d.income as 'regular' | 'none' }))) { U.toast(d.income === 'none' ? 'หน้าหลักจะแสดงว่าเงินพอใช้อีกกี่วัน' : 'กลับเป็นโหมดรอบเงินเดือน'); render(); } return; }
   if (d.taxyear) { st.taxYear = Number(d.taxyear); return render(); }

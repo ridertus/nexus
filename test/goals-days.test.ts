@@ -7,6 +7,7 @@ import { defaultData } from '../src/seed.js';
 import { runNexusTool } from '../src/ai-tools.js';
 import type { DateStr } from '../src/types.js';
 import { dayScale } from '../src/engines/days.js';
+import { groupCategories, summarize } from '../src/engines/ledger.js';
 
 const B = (n: number) => Math.round(n * 100);
 const TODAY = '2026-11-20';
@@ -360,6 +361,38 @@ test('today: an even share of what was free this morning, or the average without
   assert.deepEqual(svc.getToday(), { spent: B(1_100), allowance: 0, left: B(-1_100) });
   svc.updateSettings({ incomeMode: 'none' });
   assert.deepEqual(svc.getToday(), { spent: B(1_100), allowance: B(1_100), left: 0 });
+});
+
+test('ledger summary: a goal bought with savings is an expense, but not in the category map', () => {
+  const { svc, pc } = setup();
+  svc.addTransaction({ type: 'income', amount: B(5_000), accountId: 'acc_bank', categoryId: 'cat_salary' });
+  svc.voidTransaction(svc.addTransaction({ type: 'expense', amount: B(999), accountId: 'acc_bank', categoryId: 'cat_fun' }).id);
+  const before = summarize(svc.getTransactions());
+  svc.closeGoal(pc, fromSavings(B(28_000)));
+  const s = summarize(svc.getTransactions({ includeVoided: true }));
+  assert.equal(s.expense, before.expense + B(28_000));
+  assert.equal(s.net, s.income - s.expense);
+  assert.deepEqual([s.spent, s.byCategory], [before.spent, before.byCategory]);
+  assert.equal(s.byCategory.reduce((a, c) => a + c.amount, 0), s.spent);
+});
+
+test('category map: at most 7 groups, the smallest ones together', () => {
+  const cats = (n: number) => Array.from({ length: n }, (_, i) => ({ categoryId: `c${i}`, amount: B(100 - i) }));
+  assert.equal(groupCategories(cats(7)).length, 7);
+  const g = groupCategories(cats(9));
+  assert.equal(g.length, 7);
+  assert.deepEqual(g.at(-1)!.categoryIds, ['c6', 'c7', 'c8']);
+  assert.equal(g.at(-1)!.amount, B(94 + 93 + 92));
+  assert.ok(Math.abs(g.reduce((a, x) => a + x.share, 0) - 1) < 1e-9);
+  assert.deepEqual(groupCategories([]), []);
+});
+
+test('days of an earlier cycle: no today or future, and forgotten days still show', () => {
+  const svc = new NexusService(new MemoryStore(), () => TODAY);
+  svc.addTransaction({ type: 'expense', amount: B(60), accountId: 'acc_bank', categoryId: 'cat_food', date: '2026-10-10' });
+  const days = svc.getDays(TODAY, { from: '2026-10-01', to: '2026-11-01' });
+  assert.equal(days.length, 31);
+  assert.deepEqual([...new Set(days.map(d => d.state))], ['before_start', 'logged', 'missed']);
 });
 
 test('entry preview says what the home page will show after saving', () => {

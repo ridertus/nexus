@@ -20,6 +20,39 @@ export function accountBalances(accounts: Account[], txs: Transaction[], asOf?: 
   return bal;
 }
 
+export interface CategoryTotal { categoryId: ID; amount: Satang }
+export interface LedgerSummary {
+  income: Satang;
+  expense: Satang;                 // everything paid, same as cash flow
+  net: Satang;
+  spent: Satang;                   // expense without goals bought with savings; the sum of byCategory
+  byCategory: CategoryTotal[];     // largest first
+}
+/** Totals of a list of entries. Voided ones are ignored, so the list may contain them. */
+export function summarize(txs: Transaction[]): LedgerSummary {
+  let income = 0, expense = 0, spent = 0;
+  const by = new Map<ID, Satang>();
+  for (const t of live(txs)) {
+    if (t.type === 'income') income += t.amount;
+    if (t.type !== 'expense') continue;
+    expense += t.amount;
+    if (t.goalPurchaseId) continue;
+    spent += t.amount;
+    by.set(t.categoryId!, (by.get(t.categoryId!) ?? 0) + t.amount);
+  }
+  const byCategory = [...by].map(([categoryId, amount]) => ({ categoryId, amount })).sort((a, b) => b.amount - a.amount);
+  return { income, expense, net: income - expense, spent, byCategory };
+}
+
+export interface CategoryGroup { categoryIds: ID[]; amount: Satang; share: number }
+/** At most `max` groups for the category map: the largest on their own, all the others together at the end. */
+export function groupCategories(byCategory: CategoryTotal[], max = 7): CategoryGroup[] {
+  const total = byCategory.reduce((a, c) => a + c.amount, 0);
+  const group = (cs: CategoryTotal[]) => { const amount = cs.reduce((a, c) => a + c.amount, 0); return { categoryIds: cs.map(c => c.categoryId), amount, share: amount / total }; };
+  if (byCategory.length <= max) return byCategory.map(c => group([c]));
+  return [...byCategory.slice(0, max - 1).map(c => group([c])), group(byCategory.slice(max - 1))];
+}
+
 export function totals(txs: Transaction[], r: DateRange): { income: Satang; expense: Satang } {
   let income = 0, expense = 0;
   for (const t of live(txs)) {

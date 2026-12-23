@@ -3,7 +3,7 @@ import type { Account, Bill, Category, DateStr, Goal, GoalOutcome, ID, NexusData
 import { type Satang, assertSatang } from './money.js';
 import type { Store } from './store-types.js';
 import { migrate } from './seed.js';
-import { parseDate, todayBangkok, cycleFor } from './dates.js';
+import { parseDate, todayBangkok, cycleFor, type DateRange } from './dates.js';
 import { accountBalances, live } from './engines/ledger.js';
 import { calculateSafeToSpend, billsInCycle } from './engines/safe-to-spend.js';
 import { calculateBudgets, calculateGoals, calculateCashFlow } from './engines/budget-goals.js';
@@ -125,7 +125,7 @@ export class NexusService {
   getBudgets(asOf = this.today()) { return calculateBudgets(this.data, asOf); }
   getGoals(asOf = this.today()) { return calculateGoals(this.data, asOf); }
   getSavings(asOf = this.today()) { return calculateSavings(this.data, asOf); }
-  getDays(asOf = this.today()) { return calculateDays(this.data, asOf); }
+  getDays(asOf = this.today(), cycle?: DateRange) { return calculateDays(this.data, asOf, cycle); }
   getToday(asOf = this.today()) { return calculateToday(this.data, asOf); }
   previewEntry(input: PreviewInput, editId?: ID) { return previewEntry(this.data, this.today(), input, editId); }
   getCashFlow(months = 6, asOf = this.today()) { return calculateCashFlow(this.data, asOf, months); }

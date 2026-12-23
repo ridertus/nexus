@@ -99,12 +99,6 @@ button.row:active { background: var(--well); }
 .row .mid .s { display: block; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .amt { font-family: var(--f-num); font-weight: 600; font-size: 16px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .row .amt small { display: block; font-family: var(--f-body); font-weight: 400; font-size: 11.5px; color: var(--ink-2); }
-.row.voided { opacity: .5; }
-.row.voided .amt { text-decoration: line-through; }
-.badge-ai { font-family: var(--f-mono); font-size: 9.5px; padding: 1px 5px; border: 1px solid var(--line-2); margin-left: 6px; vertical-align: 1px; }
-
-.day-h { display: flex; justify-content: space-between; align-items: baseline; padding: 14px 14px 6px; font-size: 12.5px; color: var(--ink-2); background: var(--bg); position: sticky; top: calc(36px + env(safe-area-inset-top, 0px)); z-index: 2; }
-.day-h b { color: var(--ink); font-weight: 600; font-size: 13.5px; }
 
 /* ---------------- bill plates (spec 4.5) ---------------- */
 .plates { display: flex; flex-direction: column; gap: 8px; }
@@ -215,25 +209,11 @@ a.goalc:hover { border-color: var(--line-2); }
 .gc-chip { position: absolute; top: -9px; right: 12px; }
 .goalc .acts { display: flex; gap: 8px; margin-top: 4px; }
 
-/* ---------------- chart ---------------- */
-.chart { padding: 14px 14px 8px; }
-.chart-legend { display: flex; gap: 16px; font-size: 12.5px; color: var(--ink-2); }
-.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.chart-legend i { width: 10px; height: 10px; display: inline-block; }
-.chart svg { width: 100%; height: 170px; display: block; margin-top: 8px; overflow: visible; }
-.chart .tip { position: absolute; pointer-events: none; background: var(--block); color: var(--block-ink); font-size: 12px; padding: 8px 10px; white-space: nowrap; transform: translate(-50%, -100%); line-height: 1.5; z-index: 3; }
-.chart .tip b { font-family: var(--f-num); font-weight: 600; }
-
 /* summary tiles (Ledger / Plan / Accounts) — same tile look, column count unchanged */
 .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .tile { padding: 12px; }
 .tile .l { font-size: 12px; color: var(--ink-2); }
 .tile .v { font-family: var(--f-num); font-weight: 400; font-size: clamp(16px, 4.6vw, 22px); line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-/* search */
-.search { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; background: var(--surface); border: 1px solid var(--line-2); }
-.search svg { width: 18px; height: 18px; color: var(--ink-2); flex-shrink: 0; }
-.search input { flex: 1; border: 0; outline: 0; background: transparent; min-width: 0; font-size: 15px; }
 
 /* empty state (spec 4.9, Decision 7) */
 .empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 24px 18px; text-align: center; font-size: 14px; color: var(--ink-2); background: var(--hatch), var(--surface); border: 1px solid var(--sep); }
